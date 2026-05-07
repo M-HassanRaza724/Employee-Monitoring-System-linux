@@ -1,5 +1,6 @@
 # Employee-Monitoring-System
 
+```text
 Following this structure for now
 
 Enterprise_Monitor_Project/
@@ -28,3 +29,5 @@ Enterprise_Monitor_Project/
 └── Deployment/                   # The Lockdown Phase
     ├── setup.iss                 # Inno Setup to install the Service and UI
     └── secure_uninstall.bat      # Script requiring an Admin password to stop the service
+
+```
