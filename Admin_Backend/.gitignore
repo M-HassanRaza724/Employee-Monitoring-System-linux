@@ -1,0 +1,45 @@
+# =========================
+# Python & FastAPI Caches
+# =========================
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# =========================
+# Virtual Environments
+# =========================
+venv/
+env/
+.venv/
+Pipfile.lock
+
+# =========================
+# Secrets & Configurations (CRITICAL)
+# =========================
+.env
+.env.local
+secrets.json
+
+# =========================
+# Databases
+# =========================
+# Do NOT commit the live database!
+*.db
+*.sqlite3
+c2_database.db
+c2_database.db-wal
+c2_database.db-shm
+
+# =========================
+# Uploads & User Data
+# =========================
+# Ignore everything inside the uploads folder EXCEPT the folder itself
+uploads/*
+!uploads/.gitkeep
+
+# =========================
+# OS Generated Files
+# =========================
+.DS_Store
+Thumbs.db
