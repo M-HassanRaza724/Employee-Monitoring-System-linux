@@ -1,47 +1,4 @@
-const logs = [
-	{
-		id: "LOG-1042",
-		timestamp: "2026-05-09 09:14:22",
-		logType: "Keystroke",
-		sourceIp: "10.42.18.91",
-		dataSnippet: "login attempt: admin@corp.local / P@ssw0rd!",
-	},
-	{
-		id: "LOG-1043",
-		timestamp: "2026-05-09 09:16:03",
-		logType: "Clipboard",
-		sourceIp: "10.42.18.91",
-		dataSnippet: "copied: C:\\Users\\saad\\Documents\\finance\\q2_budget.xlsx",
-	},
-	{
-		id: "LOG-1044",
-		timestamp: "2026-05-09 09:18:47",
-		logType: "Process",
-		sourceIp: "10.42.18.91",
-		dataSnippet: "spawned: powershell.exe -ExecutionPolicy Bypass -File .\\sync.ps1",
-	},
-	{
-		id: "LOG-1045",
-		timestamp: "2026-05-09 09:21:10",
-		logType: "Network",
-		sourceIp: "10.42.18.91",
-		dataSnippet: "outbound: 172.16.30.12:443 -> updates.corp-sync.net",
-	},
-	{
-		id: "LOG-1046",
-		timestamp: "2026-05-09 09:25:32",
-		logType: "Clipboard",
-		sourceIp: "10.42.18.91",
-		dataSnippet: "copied: ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDh...",
-	},
-	{
-		id: "LOG-1047",
-		timestamp: "2026-05-09 09:27:58",
-		logType: "Keystroke",
-		sourceIp: "10.42.18.91",
-		dataSnippet: "typed: \"vpn.corp.local\" / token=9f83a2c7",
-	},
-];
+import { useEffect, useState } from "react";
 
 const badgeStyles = {
 	Keystroke: "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40",
@@ -51,6 +8,47 @@ const badgeStyles = {
 };
 
 export default function LogsTable() {
+	const [logs, setLogs] = useState([]);
+	const [hasError, setHasError] = useState(false);
+	const agentId = 1;
+	const endpoint = `http://localhost:8000/api/admin/logs/${agentId}`;
+
+	useEffect(() => {
+		let isMounted = true;
+
+		const fetchLogs = async () => {
+			try {
+				const response = await fetch(endpoint);
+				if (!response.ok) {
+					throw new Error(`Request failed: ${response.status}`);
+				}
+				const data = await response.json();
+				if (isMounted) {
+					setLogs(Array.isArray(data) ? data : []);
+					setHasError(false);
+				}
+			} catch (error) {
+				if (isMounted) {
+					setHasError(true);
+					setLogs([]);
+				}
+			}
+		};
+
+		fetchLogs();
+		const intervalId = setInterval(fetchLogs, 2000);
+
+		return () => {
+			isMounted = false;
+			clearInterval(intervalId);
+		};
+	}, [endpoint]);
+
+	const formatTimestamp = (value) => {
+		const parsed = new Date(value);
+		return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+	};
+
 	return (
 		<section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-6 shadow-[0_0_45px_rgba(15,23,42,0.35)]">
 			<div className="flex items-center justify-between">
@@ -70,26 +68,32 @@ export default function LogsTable() {
 							<th className="px-4 py-3 font-semibold">Log ID</th>
 							<th className="px-4 py-3 font-semibold">Timestamp</th>
 							<th className="px-4 py-3 font-semibold">Type</th>
-							<th className="px-4 py-3 font-semibold">Source IP</th>
-							<th className="px-4 py-3 font-semibold">Data Snippet</th>
+							<th className="px-4 py-3 font-semibold">Event Data</th>
 						</tr>
 					</thead>
 					<tbody className="divide-y divide-slate-800 text-slate-300">
-						{logs.map((log) => (
-							<tr key={log.id} className="transition hover:bg-slate-900/50">
-								<td className="px-4 py-3 font-semibold text-slate-200">{log.id}</td>
-								<td className="px-4 py-3 text-slate-400">{log.timestamp}</td>
-								<td className="px-4 py-3">
-									<span
-										className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] ${badgeStyles[log.logType]}`}
-									>
-										{log.logType}
-									</span>
+						{logs.length === 0 ? (
+							<tr>
+								<td colSpan={4} className="px-4 py-6 text-center text-sm text-slate-500">
+									{hasError ? "Listening for incoming connections..." : "Listening for incoming connections..."}
 								</td>
-								<td className="px-4 py-3 text-slate-300">{log.sourceIp}</td>
-								<td className="px-4 py-3 text-slate-400">{log.dataSnippet}</td>
 							</tr>
-						))}
+						) : (
+							logs.map((log) => (
+								<tr key={log.id} className="transition hover:bg-slate-900/50">
+									<td className="px-4 py-3 font-semibold text-slate-200">{log.id}</td>
+									<td className="px-4 py-3 text-slate-400">{formatTimestamp(log.timestamp)}</td>
+									<td className="px-4 py-3">
+										<span
+											className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] ${badgeStyles[log.event_type] || "bg-slate-500/15 text-slate-300 ring-1 ring-slate-500/40"}`}
+										>
+											{log.event_type}
+										</span>
+									</td>
+									<td className="px-4 py-3 text-slate-400">{log.event_data}</td>
+								</tr>
+							))
+						)}
 					</tbody>
 				</table>
 			</div>
