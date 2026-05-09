@@ -2,7 +2,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import models
 from database import engine, Base
-from routers import agent
+from routers import agent, dashboard
+from fastapi.staticfiles import StaticFiles
 
 # This single line auto-creates your SQLite database file and all the tables!
 Base.metadata.create_all(bind=engine)
@@ -18,8 +19,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
 # Connect the agent router we just built
 app.include_router(agent.router)
+app.include_router(dashboard.router)
 
 @app.get("/")
 def root():

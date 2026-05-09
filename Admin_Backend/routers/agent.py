@@ -1,8 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 import models, schemas
 from database import get_db
+import shutil 
+import os
 
 # This sets up the prefix so all routes here start with /api/agent
 router = APIRouter(prefix="/api/agent", tags=["Agent Operations"])
@@ -19,7 +21,6 @@ def register_agent(agent_data: schemas.AgentRegister, db: Session = Depends(get_
 @router.post("/beacon/{agent_id}", response_model=list[schemas.CommandResponse])
 def agent_beacon(agent_id: int, db: Session = Depends(get_db)):
     """The heartbeat. Agent calls this every X seconds to show it's online and fetch commands."""
-    # 1. Verify agent exists
     agent = db.query(models.Agent).filter(models.Agent.id == agent_id).first()
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found. Register first.")
@@ -47,3 +48,25 @@ def upload_logs(agent_id: int, log_data: schemas.LogCreate, db: Session = Depend
     db.add(db_log)
     db.commit()
     return {"status": "success", "message": "Logs secured."}
+
+
+@router.post("/upload/screenshot/{agent_id}")
+def upload_screenshot(agent_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Agent uploads a compressed screenshot JPEG here."""
+    
+    # 1. Verify the agent actually exists in the database
+    agent = db.query(models.Agent).filter(models.Agent.id == agent_id).first()
+    if not agent:
+        raise HTTPException(status_code=404, detail="Agent not found.")
+        
+    # 2. Ensure the storage directory exists safely
+    os.makedirs("uploads/screenshots", exist_ok=True)
+    
+    # 3. Create a unique filename (e.g., agent_1_screenshot_16345.jpg)
+    file_path = f"uploads/screenshots/agent_{agent_id}_{file.filename}"
+    
+    # 4. Stream the file to the disk
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+        
+    return {"status": "success", "message": "Screenshot secured.", "saved_path": file_path}

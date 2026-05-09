@@ -20,6 +20,20 @@ class AgentResponse(BaseModel):
 class LogCreate(BaseModel):
     event_type: str
     event_data: str
+    
+class LogResponse(BaseModel):
+    id: int
+    event_type: str
+    event_data: str
+    timestamp: datetime
+
+    class Config:
+        from_attributes = True
+
+# Used when the React dashboard submits a new command
+class CommandCreate(BaseModel):
+    agent_id: int
+    command_string: str
 
 # Used to structure the command data
 class CommandResponse(BaseModel):
