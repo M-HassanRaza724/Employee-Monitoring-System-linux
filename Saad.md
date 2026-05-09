@@ -20,6 +20,8 @@ Controls the heavy machinery. You will use this to manage memory, list running p
 
 advapi32.dll: Controls security and the registry. You will use this later if you need to check admin privileges.
 
+gdi3.dll:
+
 ```
 
 ## service_watchdog.py
@@ -34,7 +36,7 @@ Main advantages:
 ```
 System-level extraction.
 no network logic.
-will use ctypes library to interact with native windows APU (iser32.dll, kernel32.dll etc).
+will use ctypes library to interact with native windows APU (user32.dll, kernel32.dll etc).
 Acts as a toolbox of functions that the watchdog can call whenever it needs to check the system state.
 ```
 
@@ -61,4 +63,12 @@ just to ensure the endpoints have exact same libraries required to execute pyton
 ```
 Have to seacrh in detail how we will actually test the scripts.
 bcs i think we will need to work on compiling way before we finsish the project, we may need to compile even 2 3 files for testing, gotta see that too.
+```
+
+```
+Snapshot:
+1. Take teh picture: kernel32.dll will be used to take snapshot of entire system's memory at the exact millisecond.
+
+2. The iterator: C-structure (PROCESSSENTRY32)
+3. The loop: fun called Process32First to look at first item in snapshot, while loop with Process32Next to walk through every single running .exe one by one, extracting name and PID
 ```
