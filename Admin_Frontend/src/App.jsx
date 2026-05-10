@@ -1,19 +1,16 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import TestPage from './pages/TestPage';
+import Sidebar from "./components/Sidebar";
+import LogsTable from "./components/LogsTable";
 
-function App() {
+export default function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        {/* Force the server to launch directly into the Test Page */}
-        <Route path="/" element={<Navigate to="/test" />} />
-        
-        {/* The dedicated Testing Route */}
-        <Route path="/test" element={<TestPage />} />
-      </Routes>
-    </BrowserRouter>
+    <div className="min-h-screen bg-slate-950">
+      <Sidebar />
+      <main className="ml-64 min-h-screen bg-slate-950 px-10 py-8">
+        <h1 className="text-2xl font-semibold text-white">Dashboard Content</h1>
+        <div className="mt-6">
+          <LogsTable />
+        </div>
+      </main>
+    </div>
   );
 }
-
-export default App;
