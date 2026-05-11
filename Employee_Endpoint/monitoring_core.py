@@ -9,6 +9,19 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from datetime import datetime
+
+DRIVE_UNKNOWN     = 0
+DRIVE_NO_ROOT_DIR = 1
+DRIVE_REMOVABLE   = 2
+DRIVE_FIXED       = 3
+DRIVE_REMOTE      = 4
+DRIVE_CDROM       = 5
+DRIVE_RAMDISK     = 6
+
+# Target types: we care about removable, CDROM, and RAMDISK as "peripherals"
+# that could indicate external device activity.
+TARGET_DRIVE_TYPES = {DRIVE_REMOVABLE, DRIVE_CDROM, DRIVE_RAMDISK}
 
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -90,18 +103,143 @@ def get_running_processes() -> list[dict[str, int | str]]:
 	return processes
 
 
+def _get_logical_drives() -> int:
+    """
+    Calls GetLogicalDrives() via kernel32.dll.
+    
+    Returns a bitmask. Bit 0 = A:\, bit 1 = B:\, ..., bit 25 = Z:\.
+    If bit N is set, the corresponding drive letter is available.
+    
+    Win32 signature:
+        DWORD GetLogicalDrives();
+    
+    No parameters, no cleanup needed. This is a snapshot of the current
+    namespace of drive letters.
+    """
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetLogicalDrives.argtypes = []
+    kernel32.GetLogicalDrives.restype = wintypes.DWORD
+
+    
+    return kernel32.GetLogicalDrives()
+
+def _get_drive_type(root_path: str) -> int:
+    """
+    Calls GetDriveTypeW(lpRootPathName) via kernel32.dll.
+    
+    Args:
+        root_path: e.g., "D:\\" (must be in the form "X:\\").
+    
+    Returns:
+        UINT drive type constant (DRIVE_REMOVABLE, DRIVE_FIXED, etc.)
+    
+    Win32 signature:
+        UINT GetDriveTypeW(LPCWSTR lpRootPathName);
+    
+    Note: The 'W' suffix means the wide-character (UTF-16) version.
+    ctypes automatically converts Python strings to WCHAR arrays.
+    """
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GetDriveTypeW.restype = wintypes.UINT
+    
+    return kernel32.GetDriveTypeW(root_path)
+
+
+def detect_current_drives():
+    """
+    Scans all drive letters A:-Z: and returns a dictionary mapping
+    drive letter (e.g., "D") to its type (e.g., DRIVE_REMOVABLE).
+    
+    Only returns drive letters that are currently present.
+    """
+    bitmask = _get_logical_drives()
+    drives = {}
+    
+    # Iterate bits 0-25 (A through Z)
+    for i in range(26):
+        if bitmask & (1 << i):
+            letter = chr(ord('A') + i)
+            root = f"{letter}:\\"
+            dtype = _get_drive_type(root)
+            if dtype != DRIVE_NO_ROOT_DIR:
+                drives[letter] = dtype
+    
+    return drives
+
+def detect_peripheral_drives(drives):
+    """
+    Filters the full drive map to only return peripheral-type drives
+    (removable, CD-ROM, RAM disk).
+    
+    Returns structured records ready for JSON serialization to the admin API.
+    """
+    peripherals = []
+    for letter, dtype in drives.items():
+        if dtype in TARGET_DRIVE_TYPES:
+            # Human-readable type name for the dashboard
+            type_names = {
+                DRIVE_REMOVABLE: "removable_usb",
+                DRIVE_CDROM: "cdrom",
+                DRIVE_RAMDISK: "ramdisk",
+            }
+            peripherals.append({
+                "drive_letter": letter,
+                "type": type_names.get(dtype, f"unknown_{dtype}"),
+            })
+    return peripherals
+
 # --- Local Testing Block ---
+# if __name__ == "__main__":
+#     import pprint
+    
+#     print("Taking snapshot of Windows memory...")
+#     try:
+#         process_list = get_running_processes()
+#         print(f"Success! Found {len(process_list)} running processes.\n")
+        
+#         # Let's print just the first 15 so it doesn't flood your terminal
+#         print("First 15 processes:")
+#         pprint.pprint(process_list[:15])
+        
+#     except Exception as e:
+#         print(f"[!] Error reading system processes: {e}")
+
 if __name__ == "__main__":
     import pprint
+    import time
     
-    print("Taking snapshot of Windows memory...")
-    try:
-        process_list = get_running_processes()
-        print(f"Success! Found {len(process_list)} running processes.\n")
+    # ───────────────────────────────────────────────
+    # TEST 1: Drive Letter Polling (One Snapshot)
+    # ───────────────────────────────────────────────
+    print("=" * 60)
+    print("TEST 1: GetLogicalDrives() — Full Drive Map")
+    print("=" * 60)
+    
+    bitmask = _get_logical_drives()
+    print(f"\nRaw bitmask: 0b{bitmask:026b} ({bitmask})")
+    print(f"(Bit 0 = A:, bit 1 = B:, ..., bit 25 = Z:)\n")
+    
+    all_drives = detect_current_drives()
+    print("All detected drives:")
+    for letter, dtype in sorted(all_drives.items()):
+        type_name = {
+            DRIVE_UNKNOWN:     "UNKNOWN",
+            DRIVE_NO_ROOT_DIR: "NO_ROOT",
+            DRIVE_REMOVABLE:   "REMOVABLE (USB/External)",
+            DRIVE_FIXED:       "FIXED (Internal HDD/SSD)",
+            DRIVE_REMOTE:      "REMOTE (Network Drive)",
+            DRIVE_CDROM:       "CDROM (Optical)",
+            DRIVE_RAMDISK:     "RAMDISK",
+        }.get(dtype, f"UNKNOWN_{dtype}")
+        print(f"  {letter}:\\  →  {type_name}")
         
-        # Let's print just the first 15 so it doesn't flood your terminal
-        print("First 15 processes:")
-        pprint.pprint(process_list[:15])
+    peripherals = detect_peripheral_drives(all_drives)
+    if peripherals:
+        print(f"\nFound {len(peripherals)} peripheral device(s):")
+        pprint.pprint(peripherals)
+    else:
+        print("\nNo peripheral drives detected right now.")
+        print("(Try plugging in a USB flash drive and re-running.)")
         
-    except Exception as e:
-        print(f"[!] Error reading system processes: {e}")
+        
