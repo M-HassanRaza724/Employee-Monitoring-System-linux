@@ -148,17 +148,17 @@ def kill_process(pid: int) -> bool:
 
 
 # --- Local Testing Block ---
-# if __name__ == "__main__":
-#     import pprint
+if __name__ == "__main__":
+    import pprint
     
-#     print("Taking snapshot of Windows memory...")
-#     try:
-#         process_list = get_running_processes()
-#         print(f"Success! Found {len(process_list)} running processes.\n")
+    print("Taking snapshot of Windows memory...")
+    try:
+        process_list = get_running_processes()
+        print(f"Success! Found {len(process_list)} running processes.\n")
         
-#         # Let's print just the first 15 so it doesn't flood your terminal
-#         print("First 15 processes:")
-#         pprint.pprint(process_list[:15])
+        # Let's print just the first 15 so it doesn't flood your terminal
+        print("First 15 processes:")
+        pprint.pprint(process_list[:15])
         
-#     except Exception as e:
-#         print(f"[!] Error reading system processes: {e}")
+    except Exception as e:
+        print(f"[!] Error reading system processes: {e}")
