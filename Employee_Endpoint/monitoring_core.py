@@ -90,18 +90,75 @@ def get_running_processes() -> list[dict[str, int | str]]:
 	return processes
 
 
+# Access right used to obtain terminate privileges on a process handle.
+# Defined by Win32: https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights
+PROCESS_TERMINATE = 0x0001
+
+
+# Configure OpenProcess and TerminateProcess prototypes for ctypes.
+# OpenProcess opens an existing local process and returns a HANDLE that can
+# be used with other process-level APIs. We request `PROCESS_TERMINATE` when
+# we only need the right to terminate the process.
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+
+# TerminateProcess requests the kernel to end a process given a process
+# handle. It takes the handle and an exit code to be reported for the
+# terminated process.
+kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+kernel32.TerminateProcess.restype = wintypes.BOOL
+
+
+def kill_process(pid: int) -> bool:
+		"""Attempt to terminate the process with the given PID using Win32 APIs.
+
+		This function uses pure `ctypes` to call `OpenProcess` and
+		`TerminateProcess` from `kernel32.dll`.
+
+		Steps:
+		- Call `OpenProcess(PROCESS_TERMINATE, False, pid)` to obtain a handle
+			with the minimal right required to terminate the process.
+		- Call `TerminateProcess(handle, 1)` to request termination.
+		- Always close the handle in a `finally` block to avoid leaking a
+			kernel handle.
+
+		Returns True if the process was successfully terminated (TerminateProcess
+		returns a non-zero value). Returns False on failure, e.g., if opening the
+		process failed due to insufficient privileges or the process no longer
+		exists.
+		"""
+
+		if not hasattr(ctypes, "WinDLL"):
+				raise OSError("kill_process requires Windows")
+
+		handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, int(pid))
+
+		# OpenProcess returns NULL (0) on failure. If we couldn't open the handle
+		# (commonly due to Access Denied), return False per requirement.
+		if not handle:
+				return False
+
+		try:
+				# TerminateProcess returns a non-zero value on success.
+				result = kernel32.TerminateProcess(handle, 1)
+				return bool(result)
+		finally:
+				# Always close the handle to prevent leaking kernel handles.
+				kernel32.CloseHandle(handle)
+
+
 # --- Local Testing Block ---
-if __name__ == "__main__":
-    import pprint
+# if __name__ == "__main__":
+#     import pprint
     
-    print("Taking snapshot of Windows memory...")
-    try:
-        process_list = get_running_processes()
-        print(f"Success! Found {len(process_list)} running processes.\n")
+#     print("Taking snapshot of Windows memory...")
+#     try:
+#         process_list = get_running_processes()
+#         print(f"Success! Found {len(process_list)} running processes.\n")
         
-        # Let's print just the first 15 so it doesn't flood your terminal
-        print("First 15 processes:")
-        pprint.pprint(process_list[:15])
+#         # Let's print just the first 15 so it doesn't flood your terminal
+#         print("First 15 processes:")
+#         pprint.pprint(process_list[:15])
         
-    except Exception as e:
-        print(f"[!] Error reading system processes: {e}")
+#     except Exception as e:
+#         print(f"[!] Error reading system processes: {e}")
