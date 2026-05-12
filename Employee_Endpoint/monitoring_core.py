@@ -27,6 +27,7 @@ TARGET_DRIVE_TYPES = {DRIVE_REMOVABLE, DRIVE_CDROM, DRIVE_RAMDISK}
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 TH32CS_SNAPPROCESS = 0x00000002
+PROCESS_TERMINATE = 0x0001
 MAX_PATH = 260
 INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 
@@ -60,6 +61,11 @@ kernel32.Process32NextW.restype = wintypes.BOOL
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.CloseHandle.restype = wintypes.BOOL
 
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+
+kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+kernel32.TerminateProcess.restype = wintypes.BOOL
 
 def get_running_processes() -> list[dict[str, int | str]]:
 	"""Return the current running processes as name/PID dictionaries.
@@ -101,6 +107,31 @@ def get_running_processes() -> list[dict[str, int | str]]:
 		kernel32.CloseHandle(snapshot)
 
 	return processes
+
+
+def kill_process(pid: int) -> bool:
+	"""Forcefully terminate a specific process using native Win32 APIs.
+	
+	This function opens a handle to the target process with PROCESS_TERMINATE
+	rights, terminates it, and ensures the handle is closed in a finally block
+	to prevent kernel memory leaks.
+	"""
+	if not hasattr(ctypes, "WinDLL"):
+		raise OSError("kill_process requires Windows")
+		
+	# Open a handle to the process with termination rights
+	handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+	if not handle:
+		# Return False if we cannot open the process (e.g., Access Denied or PID doesn't exist)
+		return False
+		
+	try:
+		# 1 is the forced exit code
+		result = kernel32.TerminateProcess(handle, 1)
+		return bool(result)
+	finally:
+		# Always close the handle to prevent memory leaks
+		kernel32.CloseHandle(handle)
 
 
 def _get_logical_drives() -> int:
