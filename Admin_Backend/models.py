@@ -28,3 +28,46 @@ class Command(Base):
     agent_id = Column(Integer, ForeignKey("agents.id"))
     command_string = Column(String) # e.g., "KILL_PROCESS:notepad.exe"
     status = Column(String, default="Pending") # Pending, Executed, Failed
+    
+    
+class RemoteCommand(Base):
+    """
+    Stores admin-issued remote shell commands and their results.
+    
+    This is separate from the existing 'Command' model because:
+    1. Remote shell commands carry much more data (output, error, cwd, etc.)
+    2. They have a different lifecycle (pending → executing → completed/blocked/failed)
+    3. We need full audit trail of who ran what and what happened
+    
+    Lifecycle:
+        pending   → Admin just issued it, waiting for endpoint to pick it up
+        executing → Endpoint has picked it up and is running it
+        completed → Endpoint executed successfully and sent back output
+        blocked   → Endpoint rejected it (command not in allowlist)
+        failed    → Endpoint tried but something went wrong (timeout, error)
+    """
+    __tablename__ = "remote_commands"
+
+    id = Column(Integer, primary_key=True, index=True)
+    agent_id = Column(Integer, ForeignKey("agents.id"), nullable=False)
+    
+    # ── The command itself ──
+    command_string = Column(String, nullable=False)  # e.g., "dir C:\\Users"
+    
+    # ── Status lifecycle ──
+    status = Column(String, default="pending")  
+    # Values: pending, executing, completed, blocked, failed
+    
+    # ── Execution results (populated by endpoint on completion) ──
+    output = Column(String, default="")        # stdout (truncated to 10KB)
+    error = Column(String, default="")         # stderr
+    exit_code = Column(Integer, nullable=True) # 0 = success, -1 = blocked, etc.
+    execution_time_ms = Column(Integer, nullable=True)
+    cwd = Column(String, nullable=True)        # Working directory where it ran
+    blocked = Column(Integer, default=0)       # SQLite has no Boolean, use 0/1
+    blocked_reason = Column(String, nullable=True)
+    
+    # ── Audit trail ──
+    issued_by = Column(String, nullable=False)  # Admin username/email
+    issued_at = Column(DateTime(timezone=True), server_default=func.now())
+    completed_at = Column(DateTime(timezone=True), nullable=True)
