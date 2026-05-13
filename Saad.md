@@ -103,3 +103,41 @@ Testing a Windows Service is difficult because it runs in "Session 0" (the invis
 
 - **The Console Runner**: We built `console_runner.py` to pull the logic out of the service wrapper. This allows us to see `print()` statements and real-time network errors in a standard terminal.
 - **Verification**: We successfully performed a "Notepad Snipe" where a command issued on the FastAPI Swagger UI was pulled by the Endpoint and executed via Win32 API to terminate a local Notepad instance.
+
+## System Configuration & The "Session 0" Problem
+
+As we moved towards compiling the Endpoint into a standalone `.exe` and running it as a background Windows Service, we hit two major architectural roadblocks. Here is how we solved them:
+
+### 1. The Hardcoding Problem (`config.ini`)
+
+- **The Issue:** Our server URL (`http://127.0.0.1:8000`) was hardcoded directly inside `network_client.py`. If we moved our Backend to a different laptop or Wi-Fi network, the Endpoint would fail to connect, and we would have to rewrite the Python code and recompile the `.exe` from scratch.
+- **The Solution:** We implemented a `config.ini` file using Python's built-in `configparser`.
+- **The Result:** The codebase is now completely decoupled from its environment. To change where the Endpoint beacons, an administrator simply opens the `.ini` text file, updates the IP, and restarts the service. No recompilation required.
+
+### 2. The "Session 0" Blindspot (`logging` vs `print`)
+
+- **The Issue:** Windows Services run in a hidden, background environment known as "Session 0." Because there is no visible terminal or GUI, standard `print()` statements vanish. If the Endpoint encountered a network error or a failed Win32 API call, it would fail silently, making debugging impossible.
+- **The Solution:** We stripped out all `print()` statements and replaced them with Python's built-in `logging` module.
+- **The Result:** The system now generates a persistent `endpoint.log` file on the local machine. It captures a timestamped, forensic trail of every registration attempt, telemetry upload, and command execution (e.g., `2026-05-13 10:45:00 - WARNING - Registration failed`).
+
+```
+Purpose of log file is:
+1. first of no differenec between .txt file and .log, we can say both are similar under the hood.
+2. for example in industry . txt file means it may be documentation etc, but .log means it is automated, chronological machine record, so basically telling not to eidt manually.
+3. Yeah if we open in VS code or anyother IDE warning and such keywords are highlighted.
+4. If we are storing .log files lest assume every 5 secodns for 1 year, the file will become massive, but python logging module has built in features like log rotation. so we can say for example when a .log file hits 5gb we can rename it to .log.old and start a new .log file. much harder to manage if we are just writing in a .txt file
+```
+
+### 3. Win32 Error Handling (Resilience Upgrade)
+
+- **The Issue:** When interacting directly with the Windows API via `ctypes`, failures (like `kernel32.OpenProcess` returning an "Access Denied" error on system processes) do not trigger standard Python exceptions. They simply return `0` or `NULL`. This resulted in "silent failures" where the Admin Dashboard would issue a Kill command, but we had had no idea why it failed to execute.
+- **The Solution:** We upgraded the core Win32 hooks to utilize `ctypes.GetLastError()`.
+- **The Result:** If a process termination fails, the Endpoint now intercepts the exact OS-level error code (e.g., Error Code 5 for Access Denied). This exact failure reason is packaged into a tuple and sent to our new `logging` system. This gives our C2 architecture full operational visibility.
+
+## Active Window Tracking (Productivity Sensor)
+
+As an Employee Monitoring System, knowing what processes are running in the background is not enough; we need to know what the user is actively looking at. To maintain our "No Bloatware" rule, we built this using pure Win32 C-level calls.
+
+1. **`GetForegroundWindow()`**: We call this from `user32.dll` to grab the Handle (HWND) of the window the user is currently focused on.
+2. **`GetWindowTextLengthW()`**: We ask Windows how long the title string of that window is, so we can allocate the exact right amount of memory in Python using a Unicode buffer.
+3. **`GetWindowTextW()`**: We extract the actual text from the title bar (e.g., "Google Chrome - YouTube" or "VS Code - main.py") into our buffer and return it as a clean Python string.
