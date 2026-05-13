@@ -7,6 +7,7 @@ is offline, the endpoint service does not crash and fail.
 
 import json
 import requests
+from models import AgentRegister, LogCreate
 
 class EndpointCourier:
     def __init__(self, base_url: str = "http://127.0.0.1:8000/api/agent"):
@@ -14,13 +15,9 @@ class EndpointCourier:
 
     def register_agent(self, hostname: str, ip_address: str, os_version: str) -> int | None:
         """Register the endpoint with the backend to receive an agent ID."""
-        payload = {
-            "hostname": hostname,
-            "ip_address": ip_address,
-            "os_version": os_version
-        }
+        agent = AgentRegister(hostname=hostname, ip_address=ip_address, os_version=os_version)
         try:
-            response = requests.post(f"{self.base_url}/register", json=payload, timeout=5)
+            response = requests.post(f"{self.base_url}/register", json=agent.to_dict(), timeout=5)
             response.raise_for_status()
             return response.json().get("id")
         except requests.exceptions.RequestException as e:
@@ -30,12 +27,9 @@ class EndpointCourier:
 
     def upload_telemetry(self, agent_id: int, event_type: str, data_dict: dict) -> bool:
         """Upload JSON-stringified telemetry matching the LogCreate schema."""
-        payload = {
-            "event_type": event_type,
-            "event_data": json.dumps(data_dict)
-        }
+        log = LogCreate(event_type=event_type, event_data=json.dumps(data_dict))
         try:
-            response = requests.post(f"{self.base_url}/upload/logs/{agent_id}", json=payload, timeout=5)
+            response = requests.post(f"{self.base_url}/upload/logs/{agent_id}", json=log.to_dict(), timeout=5)
             response.raise_for_status()
             return True
         except requests.exceptions.RequestException as e:
