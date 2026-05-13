@@ -252,44 +252,6 @@ def get_active_window() -> str:
         return buffer.value
     return "Unknown"
 
-def get_all_drives() -> list[str]:
-    """
-    Calls GetLogicalDrives() to get a bitmask of active drives.
-    Converts it to a list of drive roots like ['C:\\', 'D:\\'].
-    """
-    if not hasattr(ctypes, "windll"):
-        return []
-        
-    bitmask = ctypes.windll.kernel32.GetLogicalDrives()
-    drives = []
-    
-    for i in range(26):
-        if bitmask & (1 << i):
-            letter = chr(ord('A') + i)
-            drives.append(f"{letter}:\\")
-            
-    return drives
-
-def detect_removable_drives() -> list[str]:
-    """
-    Calls get_all_drives(), checks each drive type with GetDriveTypeW,
-    and returns a list of drives that are DRIVE_REMOVABLE.
-    """
-    if not hasattr(ctypes, "windll"):
-        return []
-        
-    removable_drives = []
-    all_drives = get_all_drives()
-    
-    for drive in all_drives:
-        dtype = ctypes.windll.kernel32.GetDriveTypeW(drive)
-        if dtype == DRIVE_REMOVABLE:
-            removable_drives.append(drive)
-            
-    return removable_drives
-
-
-
 # --- Local Testing Block ---
 # if __name__ == "__main__":
 #     import pprint
@@ -353,8 +315,9 @@ if __name__ == "__main__":
     try:
         while True:
             active_win = get_active_window()
-            usbs = detect_removable_drives()
-            print(f"Active Window: {active_win} | USBs: {usbs}")
+            current_drives = detect_current_drives()
+            peripherals = detect_peripheral_drives(current_drives)
+            print(f"Active Window: {active_win} | USBs: {peripherals}")
             time.sleep(2)
     except KeyboardInterrupt:
         print("\nExiting test loop.")
