@@ -19,6 +19,15 @@ import win32event
 import win32service
 import win32serviceutil
 
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler("endpoint.log"),
+        logging.StreamHandler(sys.stdout)
+    ]
+)
+
 
 SERVICE_NAME = "EmployeeEndpointWatchdog"
 SERVICE_DISPLAY_NAME = "Employee Endpoint Watchdog"
@@ -40,48 +49,6 @@ def _ensure_module_path() -> None:
 		sys.path.insert(0, module_dir)
 
 
-def _build_logger() -> logging.Logger:
-	"""Create a small logger that is safe for service execution."""
-
-	logger = logging.getLogger(SERVICE_NAME)
-	if logger.handlers:
-		return logger
-
-	logger.setLevel(logging.INFO)
-	handler = logging.StreamHandler()
-	handler.setFormatter(
-		logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
-	)
-	logger.addHandler(handler)
-	return logger
-
-
-def _resolve_monitoring_step() -> Optional[Callable[[], None]]:
-	"""Locate the first usable entry point in monitoring_core.
-
-	The service wrapper stays stable even if the sensor implementation changes
-	naming later. We only require that the sensor module expose one callable
-	entry point with a conventional name.
-	"""
-
-	_ensure_module_path()
-
-	try:
-		core_module = importlib.import_module("monitoring_core")
-	except Exception as exc:  # pragma: no cover - service diagnostics only
-		servicemanager.LogErrorMsg(f"monitoring_core import failed: {exc}")
-		return None
-
-	for candidate_name in ("run_cycle", "collect_snapshot", "main", "run"):
-		candidate = getattr(core_module, candidate_name, None)
-		if callable(candidate):
-			return candidate
-
-	servicemanager.LogInfoMsg(
-		"monitoring_core imported, but no callable entry point was found yet."
-	)
-	return None
-
 
 class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 	"""Windows service wrapper for the endpoint monitoring loop."""
@@ -93,8 +60,9 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 	def __init__(self, args):
 		super().__init__(args)
 		self.stop_event = win32event.CreateEvent(None, 0, 0, None)
-		self.logger = _build_logger()
-		self._monitoring_step = _resolve_monitoring_step()
+		self.logger = logging.getLogger(SERVICE_NAME)
+		self.courier = None
+		self.agent_id = None
 
 	def SvcStop(self):
 		"""Tell the Service Control Manager that shutdown is in progress."""
@@ -111,16 +79,55 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 		self.main()
 
 	def _run_monitoring_iteration(self) -> None:
-		"""Execute one monitoring pass if the sensor core is ready."""
-
-		if self._monitoring_step is None:
-			# The service stays alive even while monitoring_core is still being
-			# built. A short sleep keeps CPU usage negligible.
-			time.sleep(5)
-			return
+		"""Execute one monitoring pass, collecting data and talking to the backend."""
+		_ensure_module_path()
 
 		try:
-			self._monitoring_step()
+			import monitoring_core
+			import network_client
+			import socket
+			import platform
+
+			if self.courier is None:
+				self.courier = network_client.EndpointCourier()
+
+			# 0. Registration Phase
+			if self.agent_id is None:
+				hostname = socket.gethostname()
+				ip_address = socket.gethostbyname(hostname)
+				os_version = platform.platform()
+				
+				self.agent_id = self.courier.register_agent(hostname, ip_address, os_version)
+				if self.agent_id is None:
+					self.logger.warning("Failed to register agent. Backend might be offline. Retrying next cycle.")
+					time.sleep(5)
+					return
+				self.logger.info(f"Agent registered successfully with ID: {self.agent_id}")
+
+			# 1. Collect Telemetry
+			processes = monitoring_core.get_running_processes()
+			drives = monitoring_core.detect_current_drives()
+			peripherals = monitoring_core.detect_peripheral_drives(drives)
+
+			# 2. Upload Telemetry separately
+			self.courier.upload_telemetry(self.agent_id, "processes", {"processes": processes})
+			self.courier.upload_telemetry(self.agent_id, "drives", {"drives": peripherals})
+
+			# 3. Poll Beacon and Process remote commands
+			commands = self.courier.poll_beacon(self.agent_id)
+			for cmd in commands:
+				if cmd and cmd.startswith("kill "):
+					try:
+						pid = int(cmd.split(" ")[1])
+						self.logger.info(f"Received kill command for PID {pid}")
+						success, msg = monitoring_core.kill_process(pid)
+						if success:
+							self.logger.info(f"Kill command for PID {pid} success: {success}")
+						else:
+							self.logger.error(f"Kill command for PID {pid} failed. Reason: {msg}")
+					except ValueError:
+						self.logger.error(f"Failed to parse PID from command: {cmd}")
+
 		except Exception as exc:  # pragma: no cover - runtime safety path
 			self.logger.exception("Monitoring iteration failed: %s", exc)
 			servicemanager.LogErrorMsg(f"Monitoring iteration failed: {exc}")

@@ -27,6 +27,7 @@ TARGET_DRIVE_TYPES = {DRIVE_REMOVABLE, DRIVE_CDROM, DRIVE_RAMDISK}
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 TH32CS_SNAPPROCESS = 0x00000002
+PROCESS_TERMINATE = 0x0001
 MAX_PATH = 260
 INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 
@@ -60,6 +61,11 @@ kernel32.Process32NextW.restype = wintypes.BOOL
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.CloseHandle.restype = wintypes.BOOL
 
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+
+kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+kernel32.TerminateProcess.restype = wintypes.BOOL
 
 def get_running_processes() -> list[dict[str, int | str]]:
 	"""Return the current running processes as name/PID dictionaries.
@@ -101,6 +107,35 @@ def get_running_processes() -> list[dict[str, int | str]]:
 		kernel32.CloseHandle(snapshot)
 
 	return processes
+
+
+def kill_process(pid: int) -> tuple[bool, str]:
+	"""Forcefully terminate a specific process using native Win32 APIs.
+	
+	This function opens a handle to the target process with PROCESS_TERMINATE
+	rights, terminates it, and ensures the handle is closed in a finally block
+	to prevent kernel memory leaks.
+	"""
+	if not hasattr(ctypes, "WinDLL"):
+		raise OSError("kill_process requires Windows")
+		
+	# Open a handle to the process with termination rights
+	handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+	if not handle:
+		# Return False if we cannot open the process (e.g., Access Denied or PID doesn't exist)
+		error_code = ctypes.GetLastError()
+		return (False, f"Win32 Error Code: {error_code}")
+		
+	try:
+		# 1 is the forced exit code
+		result = kernel32.TerminateProcess(handle, 1)
+		if not result:
+			error_code = ctypes.GetLastError()
+			return (False, f"Win32 Error Code: {error_code}")
+		return (True, "Success")
+	finally:
+		# Always close the handle to prevent memory leaks
+		kernel32.CloseHandle(handle)
 
 
 def _get_logical_drives() -> int:
@@ -189,6 +224,34 @@ def detect_peripheral_drives(drives):
             })
     return peripherals
 
+def get_active_window() -> str:
+    """
+    Returns the title of the currently active (foreground) window using Win32 API.
+    Returns "Unknown" if no window is active or an error occurs.
+    """
+    if not hasattr(ctypes, "windll"):
+        return "Unknown"
+        
+    # Get the handle of the foreground window
+    hwnd = ctypes.windll.user32.GetForegroundWindow()
+    if not hwnd:
+        return "Unknown"
+        
+    # Find out how long the title string is
+    length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+    if length <= 0:
+        return "Unknown"
+        
+    # Create a unicode buffer (length + 1 for the null terminator)
+    buffer = ctypes.create_unicode_buffer(length + 1)
+    
+    # Extract the title into the buffer
+    result = ctypes.windll.user32.GetWindowTextW(hwnd, buffer, length + 1)
+    
+    if result > 0:
+        return buffer.value
+    return "Unknown"
+
 # --- Local Testing Block ---
 # if __name__ == "__main__":
 #     import pprint
@@ -242,4 +305,20 @@ if __name__ == "__main__":
         print("\nNo peripheral drives detected right now.")
         print("(Try plugging in a USB flash drive and re-running.)")
         
-        
+    # ───────────────────────────────────────────────
+    # TEST 2: Active Window Tracking (Continuous)
+    # ───────────────────────────────────────────────
+    print("\n" + "=" * 60)
+    print("TEST 2: Active Window & USB Tracking")
+    print("=" * 60)
+    print("Press Ctrl+C to exit...")
+    try:
+        while True:
+            active_win = get_active_window()
+            current_drives = detect_current_drives()
+            peripherals = detect_peripheral_drives(current_drives)
+            print(f"Active Window: {active_win} | USBs: {peripherals}")
+            time.sleep(2)
+    except KeyboardInterrupt:
+        print("\nExiting test loop.")
+
