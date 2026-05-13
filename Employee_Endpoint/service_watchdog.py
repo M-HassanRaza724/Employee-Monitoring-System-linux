@@ -19,6 +19,15 @@ import win32event
 import win32service
 import win32serviceutil
 
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler("endpoint.log"),
+        logging.StreamHandler(sys.stdout)
+    ]
+)
+
 
 SERVICE_NAME = "EmployeeEndpointWatchdog"
 SERVICE_DISPLAY_NAME = "Employee Endpoint Watchdog"
@@ -40,21 +49,6 @@ def _ensure_module_path() -> None:
 		sys.path.insert(0, module_dir)
 
 
-def _build_logger() -> logging.Logger:
-	"""Create a small logger that is safe for service execution."""
-
-	logger = logging.getLogger(SERVICE_NAME)
-	if logger.handlers:
-		return logger
-
-	logger.setLevel(logging.INFO)
-	handler = logging.StreamHandler()
-	handler.setFormatter(
-		logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
-	)
-	logger.addHandler(handler)
-	return logger
-
 
 class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 	"""Windows service wrapper for the endpoint monitoring loop."""
@@ -66,7 +60,7 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 	def __init__(self, args):
 		super().__init__(args)
 		self.stop_event = win32event.CreateEvent(None, 0, 0, None)
-		self.logger = _build_logger()
+		self.logger = logging.getLogger(SERVICE_NAME)
 		self.courier = None
 		self.agent_id = None
 
@@ -126,8 +120,11 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 					try:
 						pid = int(cmd.split(" ")[1])
 						self.logger.info(f"Received kill command for PID {pid}")
-						success = monitoring_core.kill_process(pid)
-						self.logger.info(f"Kill command for PID {pid} success: {success}")
+						success, msg = monitoring_core.kill_process(pid)
+						if success:
+							self.logger.info(f"Kill command for PID {pid} success: {success}")
+						else:
+							self.logger.error(f"Kill command for PID {pid} failed. Reason: {msg}")
 					except ValueError:
 						self.logger.error(f"Failed to parse PID from command: {cmd}")
 

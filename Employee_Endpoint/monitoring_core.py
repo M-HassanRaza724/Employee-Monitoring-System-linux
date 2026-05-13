@@ -109,7 +109,7 @@ def get_running_processes() -> list[dict[str, int | str]]:
 	return processes
 
 
-def kill_process(pid: int) -> bool:
+def kill_process(pid: int) -> tuple[bool, str]:
 	"""Forcefully terminate a specific process using native Win32 APIs.
 	
 	This function opens a handle to the target process with PROCESS_TERMINATE
@@ -123,12 +123,16 @@ def kill_process(pid: int) -> bool:
 	handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
 	if not handle:
 		# Return False if we cannot open the process (e.g., Access Denied or PID doesn't exist)
-		return False
+		error_code = ctypes.GetLastError()
+		return (False, f"Win32 Error Code: {error_code}")
 		
 	try:
 		# 1 is the forced exit code
 		result = kernel32.TerminateProcess(handle, 1)
-		return bool(result)
+		if not result:
+			error_code = ctypes.GetLastError()
+			return (False, f"Win32 Error Code: {error_code}")
+		return (True, "Success")
 	finally:
 		# Always close the handle to prevent memory leaks
 		kernel32.CloseHandle(handle)
@@ -220,6 +224,72 @@ def detect_peripheral_drives(drives):
             })
     return peripherals
 
+def get_active_window() -> str:
+    """
+    Returns the title of the currently active (foreground) window using Win32 API.
+    Returns "Unknown" if no window is active or an error occurs.
+    """
+    if not hasattr(ctypes, "windll"):
+        return "Unknown"
+        
+    # Get the handle of the foreground window
+    hwnd = ctypes.windll.user32.GetForegroundWindow()
+    if not hwnd:
+        return "Unknown"
+        
+    # Find out how long the title string is
+    length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+    if length <= 0:
+        return "Unknown"
+        
+    # Create a unicode buffer (length + 1 for the null terminator)
+    buffer = ctypes.create_unicode_buffer(length + 1)
+    
+    # Extract the title into the buffer
+    result = ctypes.windll.user32.GetWindowTextW(hwnd, buffer, length + 1)
+    
+    if result > 0:
+        return buffer.value
+    return "Unknown"
+
+def get_all_drives() -> list[str]:
+    """
+    Calls GetLogicalDrives() to get a bitmask of active drives.
+    Converts it to a list of drive roots like ['C:\\', 'D:\\'].
+    """
+    if not hasattr(ctypes, "windll"):
+        return []
+        
+    bitmask = ctypes.windll.kernel32.GetLogicalDrives()
+    drives = []
+    
+    for i in range(26):
+        if bitmask & (1 << i):
+            letter = chr(ord('A') + i)
+            drives.append(f"{letter}:\\")
+            
+    return drives
+
+def detect_removable_drives() -> list[str]:
+    """
+    Calls get_all_drives(), checks each drive type with GetDriveTypeW,
+    and returns a list of drives that are DRIVE_REMOVABLE.
+    """
+    if not hasattr(ctypes, "windll"):
+        return []
+        
+    removable_drives = []
+    all_drives = get_all_drives()
+    
+    for drive in all_drives:
+        dtype = ctypes.windll.kernel32.GetDriveTypeW(drive)
+        if dtype == DRIVE_REMOVABLE:
+            removable_drives.append(drive)
+            
+    return removable_drives
+
+
+
 # --- Local Testing Block ---
 # if __name__ == "__main__":
 #     import pprint
@@ -273,4 +343,19 @@ if __name__ == "__main__":
         print("\nNo peripheral drives detected right now.")
         print("(Try plugging in a USB flash drive and re-running.)")
         
-        
+    # ───────────────────────────────────────────────
+    # TEST 2: Active Window Tracking (Continuous)
+    # ───────────────────────────────────────────────
+    print("\n" + "=" * 60)
+    print("TEST 2: Active Window & USB Tracking")
+    print("=" * 60)
+    print("Press Ctrl+C to exit...")
+    try:
+        while True:
+            active_win = get_active_window()
+            usbs = detect_removable_drives()
+            print(f"Active Window: {active_win} | USBs: {usbs}")
+            time.sleep(2)
+    except KeyboardInterrupt:
+        print("\nExiting test loop.")
+
