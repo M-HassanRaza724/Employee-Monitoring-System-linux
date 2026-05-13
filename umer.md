@@ -21,3 +21,7 @@ Admin_Backend/
 ├── models.py            # SQLite database tables (Agent, Log, Command)
 ├── schemas.py           # Pydantic models for strict API request/response validation
 └── requirements.txt     # Python dependencies
+
+### Note:
+
+I made a new branch (umer_employee_endpoint), for now on i will be working entirely in this branch for employee enpoint process. Will not create a new one.

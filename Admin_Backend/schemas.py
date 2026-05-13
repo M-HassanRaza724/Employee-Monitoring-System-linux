@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, List
 from datetime import datetime
 
 # Used when the agent first runs on a new laptop
@@ -42,3 +42,48 @@ class CommandResponse(BaseModel):
     
     class Config:
         from_attributes = True
+        
+        
+class RemoteCommandIssue(BaseModel):
+    """Admin issues a new remote command to an agent."""
+    agent_id: int
+    command_string: str
+    issued_by: str  # Admin's email or username
+
+
+class RemoteCommandResponse(BaseModel):
+    """Returned when listing pending commands or viewing history."""
+    id: int
+    agent_id: int
+    command_string: str
+    status: str
+    output: str = ""
+    error: str = ""
+    exit_code: Optional[int] = None
+    execution_time_ms: Optional[int] = None
+    cwd: Optional[str] = None
+    blocked: bool = False
+    blocked_reason: Optional[str] = None
+    issued_by: str
+    issued_at: datetime
+    completed_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class RemoteCommandResult(BaseModel):
+    """Endpoint submits the execution result."""
+    output: str = ""
+    error: str = ""
+    exit_code: int
+    execution_time_ms: int = 0
+    cwd: str = ""
+    blocked: bool = False
+    blocked_reason: Optional[str] = None
+
+
+class RemoteCommandList(BaseModel):
+    """Wrapper for list responses."""
+    commands: List[RemoteCommandResponse]
+    total: int
