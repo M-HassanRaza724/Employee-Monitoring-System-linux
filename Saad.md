@@ -141,3 +141,28 @@ As an Employee Monitoring System, knowing what processes are running in the back
 1. **`GetForegroundWindow()`**: We call this from `user32.dll` to grab the Handle (HWND) of the window the user is currently focused on.
 2. **`GetWindowTextLengthW()`**: We ask Windows how long the title string of that window is, so we can allocate the exact right amount of memory in Python using a Unicode buffer.
 3. **`GetWindowTextW()`**: We extract the actual text from the title bar (e.g., "Google Chrome - YouTube" or "VS Code - main.py") into our buffer and return it as a clean Python string.
+
+### 4. Screenshot Capture (Visual Proof) & Stealth Storage Workflow
+
+As a monitoring agent, visual proof is critical, but it presents a massive operational security (OpSec) risk. Storing raw image files on the endpoint's hard drive is noisy and easily flagged by forensic analysts or basic antivirus tools.
+
+To solve this, we implemented a highly stealthy, temporary file lifecycle.
+
+#### The "No Bloatware" Exception (`mss`)
+
+Writing a screenshot tool purely in native C-level Windows GDI requires manually calculating bitmap byte arrays, which is highly unstable and prone to crashing the host machine. For this specific sensor, we made our only architectural exception and authorized the `mss` micro-library. It is hyper-fast, requires zero UI dependencies, and executes in milliseconds.
+
+#### The Stealth File Lifecycle
+
+Instead of saving a `.png` to the local execution directory, the Endpoint acts as a "ghost" by burying the evidence in the chaos of the Windows Operating System.
+
+1. **The Hiding Spot (`tempfile`):** The core sensor uses Python's built-in `tempfile.gettempdir()` to dynamically locate the current user's `AppData\Local\Temp` directory. This folder is constantly filled with thousands of random system caches, making it the perfect place to hide data.
+2. **The Camouflage (`.tmp`):** The Endpoint generates a highly boring, system-looking filename with a `.tmp` extension (e.g., `sys_disp_cache_20260513_134500.tmp`). Windows OS ignores `.tmp` files, but underneath the label, the binary data is still a perfect, high-resolution PNG image.
+3. **The JSON Hand-off:** `monitoring_core.py` executes the capture and hands a structured dictionary back to the Watchdog containing the exact hidden file path (e.g., `{"status": "success", "file_path": "C:\\...\\Temp\\sys_disp_cache.tmp"}`).
+4. **The Network Courier:** Python'
+
+### 5. Screenshot Capture (Visual Proof) & Stealth Storage
+
+- **The Issue:** Writing a screenshot tool purely in native C-level Windows GDI requires manually calculating bitmap byte arrays, which is highly unstable and prone to crashing the host machine. Furthermore, saving the resulting `.png` file in the local execution directory violates the "Ghost Principle" of C2 architecture—it creates a massive, visible footprint that forensic analysts or antivirus software can easily flag.
+- **The Solution:** We made our one and only architectural exception to the "No Bloatware" rule by authorizing the `mss` micro-library for rapid screen capture. To solve the stealth problem, the system uses Python's built-in `tempfile` and `os` modules to save the image deep in the Windows `%TEMP%` directory under an innocuous, system-like name (e.g., `sys_disp_cache.tmp`).
+- **The Result:** The sensor captures the primary monitor in milliseconds, hides the physical evidence in a noisy system folder, and returns a structured, JSON-ready dictionary to the Watchdog. The workflow is designed so that once the Network Courier successfully uploads this file to the FastAPI backend, the local `.tmp` file is permanently purged, leaving zero trace on the employee's hard drive.
