@@ -9,7 +9,9 @@ Enterprise_Monitor_Project/
 │   ├── service_watchdog.py       # The core! Registers as a Windows Service running as SYSTEM
 │   ├── monitoring_core.py        # The ctypes logic (Clipboard, USB, File Tracking)
 │   ├── network_client.py         # Handles communication with the FastAPI backend
+│   ├── models.py                 # strict log structure
 │   ├── notifier_ui.py            # The visible "Happy Monitoring!" popup (tkinter or PyQt)
+│   ├── console_runner.py         # test the C2 logic pipeline
 │   └── requirements.txt          # pywin32, requests/grpc
 │
 ├── 2_Admin_Backend/              # The FastAPI Server (Admin VM)

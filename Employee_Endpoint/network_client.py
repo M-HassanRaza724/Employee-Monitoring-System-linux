@@ -1,17 +1,17 @@
 """Network courier module for the endpoint.
 
 This module is responsible for:
-  1. Beaconing batched telemetry to the centralized admin server.
-  2. Receiving and immediately dispatching commands returned by the server
-     (e.g., kill a process).
+1. Beaconing batched telemetry to the centralized admin server.
+2. Receiving and immediately dispatching commands returned by the server
+    (e.g., kill a process).
 
 Design decisions:
-  - A single background daemon thread runs the beacon loop so the main
+- A single background daemon thread runs the beacon loop so the main
     service thread is never blocked by network I/O.
-  - Logs are drained from telemetry_queue and held in a local staging list.
+- Logs are drained from telemetry_queue and held in a local staging list.
     If the POST fails, every staged log is put() back into the queue so no
     telemetry is silently lost.
-  - Sleep between beacons uses Gaussian jitter (base=30 s, σ=20% of base)
+- Sleep between beacons uses Gaussian jitter (base=30 s, σ=20% of base)
     to prevent a "thundering herd" if many endpoints restart simultaneously.
 """
 
@@ -187,8 +187,8 @@ class EndpointCourier:
 
         Args:
             timeout: Maximum seconds to wait for the thread to join.
-                     Useful in service shutdown hooks where we cannot block
-                     indefinitely.
+                    Useful in service shutdown hooks where we cannot block
+                    indefinitely.
         """
         logger.info("[Courier] Stopping beacon thread…")
         self._stop_event.set()
@@ -286,11 +286,11 @@ class EndpointCourier:
         """The main body of the background beacon thread.
 
         Each iteration:
-          1. Drain telemetry_queue → staging list.
-          2. Serialise the batch and POST to the server.
-          3a. On success → parse response for commands → dispatch each.
-          3b. On failure → roll back staging list into the queue.
-          4. Jittered sleep, then repeat.
+        1. Drain telemetry_queue → staging list.
+        2. Serialise the batch and POST to the server.
+        3a. On success → parse response for commands → dispatch each.
+        3b. On failure → roll back staging list into the queue.
+        4. Jittered sleep, then repeat.
         """
         logger.info("[Courier] Beacon loop entered.")
 
