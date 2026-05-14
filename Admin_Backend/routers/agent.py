@@ -70,7 +70,3 @@ def upload_screenshot(agent_id: int, file: UploadFile = File(...), db: Session =
         shutil.copyfileobj(file.file, buffer)
         
     return {"status": "success", "message": "Screenshot secured.", "saved_path": file_path}
-
-# only for checking connectivity from employee side
-@router.get("/health")
-def health(): return {"status": "ok"}

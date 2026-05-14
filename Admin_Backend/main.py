@@ -65,3 +65,7 @@ app.include_router(dashboard.router)
 @app.get("/")
 def root():
     return {"status": "Active", "message": "C2 Server is listening."}
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
