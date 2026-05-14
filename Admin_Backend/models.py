@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean
 from sqlalchemy.sql import func
 from database import Base
 
@@ -71,3 +71,22 @@ class RemoteCommand(Base):
     issued_by = Column(String, nullable=False)  # Admin username/email
     issued_at = Column(DateTime(timezone=True), server_default=func.now())
     completed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class Notification(Base):
+    """Admin dashboard notifications shown in the React UI."""
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    message = Column(String, nullable=False)
+    type = Column(String, nullable=False)
+    timestamp = Column(DateTime(timezone=True), server_default=func.now())
+    is_read = Column(Boolean, default=False, nullable=False)
+
+    @property
+    def isRead(self):
+        return bool(self.is_read)
+
+    @isRead.setter
+    def isRead(self, value):
+        self.is_read = bool(value)
