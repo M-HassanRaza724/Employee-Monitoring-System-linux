@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
 
@@ -87,3 +87,19 @@ class RemoteCommandList(BaseModel):
     """Wrapper for list responses."""
     commands: List[RemoteCommandResponse]
     total: int
+
+
+class NotificationResponse(BaseModel):
+    id: int
+    message: str
+    type: str
+    timestamp: datetime
+    isRead: bool
+
+    class Config:
+        from_attributes = True
+
+
+class NotificationCreate(BaseModel):
+    message: str = Field(min_length=1, max_length=500)
+    type: str = Field(min_length=1, max_length=50)
