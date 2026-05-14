@@ -1,19 +1,4 @@
-Edited console_runner.py
-Viewed console_runner.py:92-122
-
-Everything is done. Here's the complete status of the discovery system across all four files:
-
-### ✅ All Changes Complete
-
-| File | Status | What Changed |
-|------|--------|-------------|
-| `config.ini` | ✅ | New `[Discovery]` section with `last_known_ip`, `dns_hostname`, `udp_port` |
-| `network_client.py` | ✅ | `resolve_admin_backend()` + 5 helpers, updated `__init__`, added `set_base_url()` |
-| `service_watchdog.py` | ✅ | `_discover_server()` loop in `SvcDoRun` Phase 1, 60s retry with SCM-aware waits |
-| `console_runner.py` | ✅ | Imports `resolve_admin_backend`, calls it in Phase 1 before registration |
-
-
-# Multi-Stage Server Discovery — Implementation Walkthrough
+# commit [Multi_Stage_Server_Discovery]
 
 ## Overview
 
@@ -23,9 +8,9 @@ Replaced the hardcoded `_BEACON_URL` dependency with a production-grade, three-s
 
 | File | Change |
 |------|--------|
-| [config.ini](file:///d:/CS/4thsem/Material/ISL_CSC-201L/Projects/Employee-Monitoring-System/Employee_Endpoint/config.ini) | New `[Discovery]` section with `last_known_ip`, `dns_hostname`, `udp_port` |
-| [network_client.py](file:///d:/CS/4thsem/Material/ISL_CSC-201L/Projects/Employee-Monitoring-System/Employee_Endpoint/network_client.py) | Added `resolve_admin_backend()` + 5 internal helpers; updated `EndpointCourier.__init__` |
-| [service_watchdog.py](file:///d:/CS/4thsem/Material/ISL_CSC-201L/Projects/Employee-Monitoring-System/Employee_Endpoint/service_watchdog.py) | New `_discover_server()` loop in `SvcDoRun` Phase 1 |
+| [config.ini](Employee-Monitoring-System/Employee_Endpoint/config.ini) | New `[Discovery]` section with `last_known_ip`, `dns_hostname`, `udp_port` |
+| [network_client.py](Employee-Monitoring-System/Employee_Endpoint/network_client.py) | Added `resolve_admin_backend()` + 5 internal helpers; updated `EndpointCourier.__init__` |
+| [service_watchdog.py](Employee-Monitoring-System/Employee_Endpoint/service_watchdog.py) | New `_discover_server()` loop in `SvcDoRun` Phase 1 |
 
 ## Resolution Cascade
 
@@ -80,6 +65,44 @@ flowchart TD
 | Stage 3: /health check | 3 s |
 | **Total per attempt** | **~24 s** |
 | Retry wait on failure | 60 s |
+
+
+### Changes Made to `network_client.py`
+
+**4 URL fixes, 2 stealth fixes:**
+
+| Location | Before | After | Reason |
+|---|---|---|---|
+| `__init__` → `beacon_url` | `/api/v1/beacon` | `/api/agent/beacon` | Wrong prefix |
+| `set_base_url()` → `beacon_url` | `/api/v1/beacon` | `/api/agent/beacon` | Wrong prefix |
+| `upload_telemetry()` | `/upload/logs/{id}` | `/api/agent/upload/logs/{id}` | Missing prefix |
+| `poll_beacon()` | `/beacon/{id}` | `/api/agent/beacon/{id}` | Missing prefix |
+| `upload_telemetry()` error | `print(...)` | `logger.error(...)` | `print()` spawns a console window in Session 0 |
+| `poll_beacon()` error | `print(...)` | `logger.error(...)` | Same Session 0 issue |
+
+**Full URL map against the backend router (`prefix="/api/agent"`):**
+
+```
+POST  /api/agent/register              ← register_agent()      ✅
+POST  /api/agent/beacon/{id}           ← poll_beacon()         ✅ (fixed)
+POST  /api/agent/upload/logs/{id}      ← upload_telemetry()    ✅ (fixed)
+GET   /api/agent/health                ← _verify_health()      ✅ (was already correct)
+```
+
+Edited console_runner.py
+
+Everything is done. Here's the complete status of the discovery system across all four files:
+
+### ✅ All Changes Complete
+
+| File | Status | What Changed |
+|------|--------|-------------|
+| `config.ini` | ✅ | New `[Discovery]` section with `last_known_ip`, `dns_hostname`, `udp_port` |
+| `network_client.py` | ✅ | `resolve_admin_backend()` + 5 helpers, updated `__init__`, added `set_base_url()` |
+| `service_watchdog.py` | ✅ | `_discover_server()` loop in `SvcDoRun` Phase 1, 60s retry with SCM-aware waits |
+| `console_runner.py` | ✅ | Imports `resolve_admin_backend`, calls it in Phase 1 before registration |
+
+
 
 > [!IMPORTANT]
 > The `console_runner.py` still creates `EndpointCourier()` without a `base_url`. It will work but `self.base_url` will be `None` until you either pass a URL to the constructor or call `set_base_url()`. For local testing, update the constructor call to: `EndpointCourier(base_url="http://127.0.0.1:8000")`

@@ -22,32 +22,45 @@ logging.basicConfig(
 
 # Import our custom modules
 import monitoring_core
-from network_client import EndpointCourier
+from network_client import EndpointCourier, resolve_admin_backend
 
 def main():
     logging.info("==================================================")
-    logging.info("🔥 INITIATING ENDPOINT CONSOLE RUNNER 🔥")
+    logging.info("🔥 INITIATING DISCOVERY TEST 🔥")
     logging.info("==================================================")
 
-    # 1. Initialize the Courier
+    # ── Phase 1: Server Discovery ─────────────────────────────────────
+    # Simulate the watchdog's _discover_server() loop so the console
+    # runner exercises the exact same resolution cascade as production.
     courier = EndpointCourier()
     agent_id = None
 
-    # Gather system info for registration
+    logging.info("[*] Phase 1: Server Discovery...")
+    discovered_url = resolve_admin_backend()
+
+    if not discovered_url:
+        logging.error("[!] Discovery failed. Check if Backend is running and broadcasting.")
+        return
+
+    logging.info(f"[+] Discovery Successful: {discovered_url}")
+    courier.set_base_url(discovered_url)
+
+    # ── Phase 2: Gather local system info for registration ────────────
     hostname = socket.gethostname()
     try:
         ip_address = socket.gethostbyname(hostname)
     except Exception:
+        print("[!] Discovery failed. Check if Backend is running and broadcasting.")
         ip_address = "127.0.0.1"
     os_version = platform.platform()
 
     logging.info(f"[*] Local System: {hostname} ({ip_address}) - {os_version}")
     logging.info("[*] Entering Main Execution Loop...\n")
 
-    # 2. The Main Execution Loop
+    # ── Phase 3: The Main Execution Loop ──────────────────────────────
     while True:
         try:
-            # --- PHASE 1: REGISTRATION ---
+            # --- REGISTRATION ---
             if agent_id is None:
                 logging.info("[*] Attempting to register with Backend...")
                 agent_id = courier.register_agent(hostname, ip_address, os_version)
@@ -113,4 +126,4 @@ def main():
         time.sleep(5)
 
 if __name__ == "__main__":
-    main()
+    main()

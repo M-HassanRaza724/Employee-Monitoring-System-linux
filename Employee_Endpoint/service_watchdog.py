@@ -63,6 +63,7 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 		self.logger = logging.getLogger(SERVICE_NAME)
 		self.courier = None
 		self.agent_id = None
+		self.base_url = None   # Set by _discover_server() after resolution
 
 	def SvcStop(self):
 		"""Tell the Service Control Manager that shutdown is in progress."""
@@ -72,11 +73,80 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 		win32event.SetEvent(self.stop_event)
 
 	def SvcDoRun(self):
-		"""Service entry point called by pywin32."""
+		"""Service entry point called by pywin32.
 
+		Phase 1: Discover the admin backend (retry every 60s on failure).
+		Phase 2: Enter the main monitoring loop once a verified URL is in hand.
+		"""
 		servicemanager.LogInfoMsg("Watchdog service starting.")
 		self.logger.info("Service loop started.")
+
+		# ── Phase 1: Server Discovery ──────────────────────────────────
+		# Block here until we have a verified backend URL or the service
+		# is stopped by the SCM.  All timeouts inside the resolver are
+		# bounded so we always return to check the stop event.
+		if not self._discover_server():
+			# _discover_server returns False only when the stop event fires.
+			self.logger.info("Service stopped during discovery phase.")
+			return
+
+		# ── Phase 2: Monitoring Loop ─────────────────────────────────
 		self.main()
+
+	def _discover_server(self) -> bool:
+		"""Persistent server discovery loop with 60-second retry.
+
+		Calls network_client.resolve_admin_backend() which runs the three-stage
+		cascade (config.ini → DNS → UDP).  If all stages fail, we log a
+		'Discovery Failed' message and wait 60 seconds before retrying.
+
+		The wait is broken into 1-second increments so the service can
+		respond to SCM stop requests without the full 60-second delay.
+
+		Returns:
+			True  — a verified base URL was obtained.
+			False — the stop event was signalled before resolution succeeded.
+		"""
+		_ensure_module_path()
+		import network_client
+
+		_DISCOVERY_RETRY_SECONDS = 60
+
+		while True:
+			# Check if the service was asked to stop.
+			wait_result = win32event.WaitForSingleObject(self.stop_event, 0)
+			if wait_result == win32event.WAIT_OBJECT_0:
+				return False
+
+			self.logger.info("[Watchdog] Running multi-stage server discovery…")
+			resolved_url = network_client.resolve_admin_backend()
+
+			if resolved_url:
+				self.base_url = resolved_url
+				self.logger.info(
+					"[Watchdog] Server discovered: %s", resolved_url
+				)
+				servicemanager.LogInfoMsg(
+					f"Admin backend resolved at {resolved_url}."
+				)
+				return True
+
+			# ── Discovery Failed — log and wait 60s before retrying ──────
+			self.logger.warning(
+				"[Watchdog] Discovery Failed. Retrying in %ds.",
+				_DISCOVERY_RETRY_SECONDS,
+			)
+			servicemanager.LogWarningMsg(
+				"Server discovery failed. Retrying in 60 seconds."
+			)
+
+			# Sleep in 1-second increments so SCM stop requests are honoured.
+			elapsed = 0
+			while elapsed < _DISCOVERY_RETRY_SECONDS:
+				wait_result = win32event.WaitForSingleObject(self.stop_event, 1000)
+				if wait_result == win32event.WAIT_OBJECT_0:
+					return False
+				elapsed += 1
 
 	def _run_monitoring_iteration(self) -> None:
 		"""Execute one monitoring pass, collecting data and talking to the backend."""
@@ -89,7 +159,12 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 			import platform
 
 			if self.courier is None:
+				# Create the courier with the pre-verified base URL from
+				# the discovery phase.  set_base_url() derives the beacon
+				# endpoint automatically.
 				self.courier = network_client.EndpointCourier()
+				if self.base_url:
+					self.courier.set_base_url(self.base_url)
 
 			# 0. Registration Phase
 			if self.agent_id is None:
