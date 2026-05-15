@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Beacon endpoint
 # ---------------------------------------------------------------------------
-_BEACON_URL = "http://admin-server.local:8000/api/v1/beacon"
+_BEACON_URL = "http://admin-serverr.local:8000/api/agent/beacon"
 
 # ---------------------------------------------------------------------------
 # Jitter constants
@@ -66,15 +66,20 @@ _CONFIG_PATH: str = os.path.join(
 )
 
 _DEFAULT_SERVER_PORT: int = 8000
-_DNS_HOSTNAME: str = "admin-server.local"
+_DNS_HOSTNAME: str = "admin-serverr.local"
 _UDP_DISCOVERY_PORT: int = 9999
-_UDP_LISTEN_TIMEOUT: float = 10.0      # max seconds to wait for a broadcast
+_UDP_LISTEN_TIMEOUT: float = 12.0      # max seconds to wait for a broadcast
 _HEALTH_CHECK_TIMEOUT: float = 3.0     # GET /health timeout
 
 
 # ---------------------------------------------------------------------------
 # Server Resolution — Internal Helpers
 # ---------------------------------------------------------------------------
+
+# Magic word the admin backend prepends to every UDP broadcast payload.
+# Defined in Admin_Backend/main.py: MAGIC_WORD = "C2_SERVER_IP:"
+_UDP_MAGIC_WORD: str = "C2_SERVER_IP:"
+
 
 def _verify_health(ip: str, port: int = _DEFAULT_SERVER_PORT) -> bool:
     """Pre-flight check: confirm the admin backend is alive at this IP.
@@ -127,7 +132,7 @@ def _read_cached_ip() -> str | None:
 
 
 def _dns_lookup() -> str | None:
-    """Stage 2 — Resolve 'admin-server.local' via the OS DNS resolver.
+    """Stage 2 — Resolve 'admin-serverr.local' via the OS DNS resolver.
 
     Why Stage 2:
         DNS lookups are fast (~50-100 ms on LAN) and leverage existing
@@ -193,30 +198,59 @@ def _udp_broadcast_listen() -> str | None:
         sock.settimeout(_UDP_LISTEN_TIMEOUT)
         sock.bind(("", _UDP_DISCOVERY_PORT))
 
-        logger.debug(
-            "[Resolver] Stage 3: Listening on UDP :%d (timeout=%ds).",
+        # INFO (not debug) so this line always appears in endpoint.log,
+        # making it trivial to confirm the listener is actually active.
+        logger.info(
+            "[Resolver] Stage 3: UDP listener active on port %d (timeout=%ds). Waiting for broadcast…",
             _UDP_DISCOVERY_PORT, int(_UDP_LISTEN_TIMEOUT),
         )
 
         # Block until a datagram arrives or the timeout fires.
         data, (sender_ip, _sender_port) = sock.recvfrom(1024)
-        payload_ip = data.decode("utf-8", errors="ignore").strip()
+        raw_payload = data.decode("utf-8", errors="ignore").strip()
 
-        # Lightweight IPv4 validation — four dot-separated octets 0-255.
+        logger.info(
+            "[Resolver] Stage 3: Datagram received from %s — raw payload='%s'.",
+            sender_ip, raw_payload,
+        )
+
+        # ── Magic-word stripping ───────────────────────────────────────
+        # The admin backend (main.py) sends:  "C2_SERVER_IP:<ip>"
+        # We must strip the prefix before attempting IPv4 validation.
+        # Without this, the 4-octet check always fails and we silently
+        # fall back to sender_ip (which may be correct but is unverified).
+        if raw_payload.startswith(_UDP_MAGIC_WORD):
+            payload_ip = raw_payload[len(_UDP_MAGIC_WORD):].strip()
+            logger.debug(
+                "[Resolver] Stage 3: Magic word stripped — candidate IP='%s'.",
+                payload_ip,
+            )
+        else:
+            # No magic word — accept the raw payload as-is and let the
+            # validator below decide whether it is a valid IPv4 address.
+            payload_ip = raw_payload
+            logger.debug(
+                "[Resolver] Stage 3: No magic word found — using raw payload as IP candidate."
+            )
+
+        # ── Lightweight IPv4 validation ────────────────────────────────
+        # Four dot-separated octets each in [0, 255].
         parts = payload_ip.split(".")
         if (
             len(parts) == 4
             and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts)
         ):
-            logger.debug(
-                "[Resolver] Stage 3: Broadcast from %s, payload='%s'.",
-                sender_ip, payload_ip,
+            logger.info(
+                "[Resolver] Stage 3: Valid IP '%s' extracted from broadcast.",
+                payload_ip,
             )
             return payload_ip
 
-        # Payload was garbage — trust the UDP header's source IP instead.
-        logger.debug(
-            "[Resolver] Stage 3: Bad payload '%s', using sender IP %s.",
+        # Payload failed validation after stripping — fall back to the
+        # UDP header's source IP, which is always the true sender address.
+        logger.warning(
+            "[Resolver] Stage 3: Payload '%s' is not a valid IPv4 address. "
+            "Falling back to sender IP %s.",
             payload_ip, sender_ip,
         )
         return sender_ip
@@ -264,7 +298,7 @@ def resolve_admin_backend(port: int = _DEFAULT_SERVER_PORT) -> str | None:
 
     Resolution cascade (fail-fast):
         Stage 1 → config.ini 'last_known_ip'  (instant, zero network I/O)
-        Stage 2 → DNS lookup 'admin-server.local'  (~100 ms)
+        Stage 2 → DNS lookup 'admin-serverr.local'  (~100 ms)
         Stage 3 → UDP broadcast listener on port 9999  (up to 10 s)
 
     Every candidate IP must pass a GET /health check before being accepted.

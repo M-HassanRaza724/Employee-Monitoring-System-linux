@@ -12,6 +12,7 @@ Enterprise_Monitor_Project/
 │   ├── models.py                 # strict log structure
 │   ├── notifier_ui.py            # The visible "Happy Monitoring!" popup (tkinter or PyQt)
 │   ├── console_runner.py         # test the C2 logic pipeline
+│   ├── remote_shell.py           # for testing remote shell execution
 │   └── requirements.txt          # pywin32, requests/grpc
 │
 ├── 2_Admin_Backend/              # The FastAPI Server (Admin VM)

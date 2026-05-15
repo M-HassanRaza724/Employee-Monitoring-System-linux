@@ -13,6 +13,8 @@ Admin_Backend/
 ├── routers/
 │   ├── __init__.py
 │   ├── agent.py         # Endpoints for the stealth agent (registration, beacons)
+│   ├── notifications.py # Endpoints for the notifications on dashboard
+│   ├── remote_control.py# Endpoints for remote shells,etc
 │   └── dashboard.py     # Endpoints for the React frontend (data retrieval, commands)
 ├── .env                 # Secret environment variables (DATABASE_URL)
 ├── .gitignore           # Prevents secrets and __pycache__ from pushing to Git
