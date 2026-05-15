@@ -1,3 +1,12 @@
+# commit [Dynamic_Subnet_Calculation]
+Dynamic Subnet Calculation: Replaced the hardcoded <broadcast> string with a dynamic calculation. The script now runs the native Windows ipconfig command via subprocess to find the exact "Subnet Mask" associated with your local IP address.
+ipaddress Module: Used Python's built-in ipaddress module to accurately compute the broadcast address for your specific network (e.g., combining 192.168.1.5 and 255.255.255.0 to safely get 192.168.1.255).
+Smart Fallback: If the ipconfig parsing fails for any reason, it automatically falls back to a standard /24 subnet assumption (e.g. changing the last octet to .255).
+Detailed Logging: Integrated the standard logging library. The background thread now logs when the broadcast service starts, logs any errors that occur during the broadcast, and uses debug-level logging for each successful broadcast ping so it doesn't clutter the console but is available if you need to troubleshoot.
+The server will now seamlessly adapt if moved to a different network (like your university lab or a different home Wi-Fi) without you needing to manually update any code!
+
+
+
 # commit [Multi_Stage_Server_Discovery]
 
 ## Overview
