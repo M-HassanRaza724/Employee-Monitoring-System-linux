@@ -32,6 +32,30 @@ discovery_key = CHANGE_ME_USE_A_STRONG_RANDOM_KEY
 - **`_c2_verified_hostname` reset**: Cleared at the top of every `resolve_admin_backend()` call so stale data from a previous resolve cycle never contaminates the next one.
 
 
+# Commit [Server_side_hashing_in_broadcast]
+
+### Changes Made
+
+**1. New file: `Admin_Backend/config.ini`**
+- Contains a `[Security]` section with `SECRET_KEY` used for HMAC signing.
+- The endpoint will need the **same key** to verify incoming broadcasts.
+
+**2. Modified: `Admin_Backend/main.py`**
+- **New imports**: `hmac`, `hashlib`, `configparser`, `os` (all stdlib — no bloat).
+- **Config loading** (lines 22-35): Reads `SECRET_KEY` from `config.ini` at startup. Logs a `CRITICAL` message if the file or key is missing so you know immediately.
+- **Signed broadcast** (lines 103-140): The old `C2_SERVER_IP:<ip>` plaintext message is replaced with:
+  ```
+  C2_AUTH:<hmac_sha256_hex>:<unix_timestamp>|<hostname>|<ip>
+  ```
+  - `timestamp` — prevents replay attacks (endpoint can reject stale packets).
+  - `hostname` — identifies which admin machine is broadcasting.
+  - `signature` — HMAC-SHA256 hex digest so the endpoint can verify the packet is authentic.
+
+### What the Endpoint Needs to Do
+On the `Employee_Endpoint` side, the UDP listener will need to:
+1. Split the received message on `:` to extract `signature` and `payload`.
+2. Recompute `hmac.new(SECRET_KEY, payload, sha256).hexdigest()` with the same shared key.
+3. Compare signatures using `hmac.compare_digest()` — only trust the IP if they match.
 
 
 # commit [Dynamic_Subnet_Calculation]
