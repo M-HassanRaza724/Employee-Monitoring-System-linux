@@ -185,3 +185,22 @@ We solved this using only Python's built-in `sqlite3` and `shutil` libraries, re
 3. **The Purge:** The endpoint packages these few URLs into a microscopic JSON payload and immediately deletes the `.tmp` database from the Temp folder.
 
 **The Result:** The system bypasses browser security, leaves zero footprint, and extracts high-value forensic logs using an ultra-lightweight payload that is invisible to network monitors.
+
+### 6. Watchdog Refactoring: The Decoupled Architecture
+
+As the core sensors and network pipelines matured, we encountered a critical integration clash. The Master Conductor (`service_watchdog.py`) was executing synchronous network I/O on the main monitoring thread.
+
+#### The Issue (The CPU/Network Trap)
+
+Originally, the Watchdog was calling `upload_telemetry` and `poll_beacon` directly. This bypassed the background courier thread entirely, ignoring the Gaussian jitter logic and the telemetry queue. If the backend server experienced latency, the main Watchdog thread would hang, potentially causing the Windows Service Control Manager (SCM) to assume the agent had crashed.
+
+#### The Solution (Producer-Consumer Model)
+
+We completely refactored `service_watchdog.py` to enforce strict Separation of Concerns, converting the system into a native Producer-Consumer architecture:
+
+1. **The Producer (Watchdog):** The main thread now acts purely as an ultra-fast data gatherer. It fires the full sensor array (Processes, USBs, Active Window, Screenshots, and Browser History), wraps the payloads into `TelemetryLog` dataclasses, and immediately pushes them into the `telemetry_queue`.
+2. **The Consumer (Courier Thread):** The Watchdog now properly calls `self.courier.start()`, spinning up the background beacon loop. This daemon thread quietly drains the queue, batches the data, and POSTs it to the FastAPI server using safe, jittered sleep intervals.
+
+#### The Result
+
+The Watchdog never touches the network, and the Network Courier never touches the Windows OS. The endpoint is now highly resilient, asynchronous, and capable of gathering massive amounts of forensic data without blocking the service or spiking the employee's CPU.
