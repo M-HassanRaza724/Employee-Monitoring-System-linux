@@ -11,13 +11,30 @@ import time
 import ipaddress
 import subprocess
 import platform
+import hmac
+import hashlib
+import configparser
+import os
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
+# ── Load HMAC secret from config.ini ──────────────────────────────────────────
+# The same SECRET_KEY must be shared with the Employee Endpoint so it can
+# verify that a discovery broadcast genuinely came from this server.
+_config = configparser.ConfigParser()
+_config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
+if not _config.read(_config_path):
+    logger.critical(f"config.ini not found at {_config_path}! Signed broadcasts will fail.")
+    SECRET_KEY = ''
+else:
+    SECRET_KEY = _config.get('Security', 'SECRET_KEY', fallback='')
+    if not SECRET_KEY:
+        logger.critical("SECRET_KEY is empty in config.ini [Security]. Signed broadcasts will fail.")
+    else:
+        logger.info("Loaded HMAC SECRET_KEY from config.ini successfully.")
 
 BROADCAST_PORT = 9999
-MAGIC_WORD = "C2_SERVER_IP:"
 
 def get_local_ip_and_broadcast():
     """Get the machine's actual LAN IP and corresponding broadcast address based on netmask (Windows/Linux compatible)"""
@@ -83,22 +100,46 @@ def get_local_ip_and_broadcast():
     
     return local_ip, broadcast_address
 
-def start_udp_broadcast():
-    """Runs forever in the background, broadcasting the server IP and calculating broadcast address dynamically"""
+def start_udp_broadcast(): 
+    """Runs forever in the background, broadcasting a signed discovery packet to the LAN.
+    
+    Packet format:  C2_AUTH:<hmac_signature>:<timestamp>|<hostname>|<ip>
+    The endpoint verifies the HMAC-SHA256 signature using the shared SECRET_KEY
+    before trusting the advertised server IP.
+    """
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+
+    hostname = socket.gethostname()
+    logger.info(f"UDP broadcast thread started. Hostname: {hostname}")
+    # print(f"UDP broadcast thread started. Hostname: {hostname}")
     
     while True:
         current_ip, broadcast_address = get_local_ip_and_broadcast()
-        message = f"{MAGIC_WORD}{current_ip}".encode('utf-8')
+
+        # ── Build the signed discovery payload ────────────────────────────
+        # payload = "<unix_timestamp>|<hostname>|<ip>"
+        timestamp = str(int(time.time()))
+        payload = f"{timestamp}|{hostname}|{current_ip}"
+
+        # HMAC-SHA256 signature so the endpoint can verify authenticity
+        signature = hmac.new(
+            SECRET_KEY.encode('utf-8'),
+            payload.encode('utf-8'),
+            hashlib.sha256
+        ).hexdigest()
+
+        # Final message: "C2_AUTH:<hex_signature>:<payload>"
+        message = f"C2_AUTH:{signature}:{payload}".encode('utf-8')
+
         try:
-            # Send message to the dynamically calculated broadcast address
-            logger.info(f"Broadcasting C2 server IP: {current_ip} to {broadcast_address}")
             s.sendto(message, (broadcast_address, BROADCAST_PORT))
+            logger.info(f"Message: {message}")
+            logger.info(f"Broadcast signed packet -> {broadcast_address}  (IP={current_ip})")
         except Exception:
-            logger.error("Failed to broadcast C2 server IP.", exc_info=True)
-            pass
-        time.sleep(10) # Shout every 10 seconds
+            logger.error("Failed to broadcast signed discovery packet.", exc_info=True)
+
+        time.sleep(10)  # Broadcast every 10 seconds
 
 # Launch the background thread before FastAPI fully starts
 threading.Thread(target=start_udp_broadcast, daemon=True).start()
