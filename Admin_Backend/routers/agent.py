@@ -14,7 +14,7 @@ def register_agent(agent_data: schemas.AgentRegister, db: Session = Depends(get_
     """Registers a new agent OR returns the ID of an existing one."""
     
     # 1. Check if this machine has already registered in the past
-    existing_agent = db.query(models.Agent).filter(models.Agent.mac_addr == agent_data.mac_addr).first()
+    existing_agent = db.query(models.Agent).filter(models.Agent.hwid == agent_data.hwid).first()
     
     if existing_agent:
         if existing_agent.hostname != agent_data.hostname:
