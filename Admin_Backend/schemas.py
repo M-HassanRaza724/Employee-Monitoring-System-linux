@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
+from enum import LogEventType, CommandStatus, RemoteCommandStatus, NotificationType
 
 # Used when the agent first runs on a new laptop
 class AgentRegister(BaseModel):
@@ -18,7 +19,7 @@ class AgentResponse(BaseModel):
 
 # Used when the agent sends log data
 class LogCreate(BaseModel):
-    event_type: str
+    event_type: LogEventType
     event_data: str
     
 class LogResponse(BaseModel):
@@ -34,6 +35,7 @@ class LogResponse(BaseModel):
 class CommandCreate(BaseModel):
     agent_id: int
     command_string: str
+    status: CommandStatus = CommandStatus.PENDING
 
 # Used to structure the command data
 class CommandResponse(BaseModel):
@@ -102,4 +104,18 @@ class NotificationResponse(BaseModel):
 
 class NotificationCreate(BaseModel):
     message: str = Field(min_length=1, max_length=500)
-    type: str = Field(min_length=1, max_length=50)
+    type: NotificationType
+    
+    
+class GlobalStatsResponse(BaseModel):
+    total_employees: int
+    online_count: int
+    offline_count: int
+    total_flagged_processes: int
+
+class EmployeeStatResponse(BaseModel):
+    agent_id: int
+    hostname: str
+    ip_address: str
+    flagged_processes_count: int
+    is_online: bool

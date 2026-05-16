@@ -17,6 +17,18 @@ def register_agent(agent_data: schemas.AgentRegister, db: Session = Depends(get_
     existing_agent = db.query(models.Agent).filter(models.Agent.mac_addr == agent_data.mac_addr).first()
     
     if existing_agent:
+        if existing_agent.hostname != agent_data.hostname:
+            
+            alert_msg = (
+                f"EVASION ALERT: Agent #{existing_agent.id} changed their "
+                f"hostname from '{existing_agent.hostname}' to '{agent_data.hostname}'."
+            )
+            
+            new_alert = models.Notification(message=alert_msg, type="Warning")
+            db.add(new_alert)
+            
+            existing_agent.hostname = agent_data.hostname
+
         # Machine rebooted. Update its IP in case it changed, and return the old ID
         existing_agent.ip_address = agent_data.ip_address
         db.commit()
