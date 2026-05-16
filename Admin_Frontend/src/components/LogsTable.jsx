@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Maximize2 } from "lucide-react";
 
 const badgeStyles = {
 	Keystroke: "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40",
@@ -7,7 +8,24 @@ const badgeStyles = {
 	Network: "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/40",
 };
 
-export default function LogsTable() {
+function LogRow({ log, formatTimestamp }) {
+	return (
+		<tr className="transition hover:bg-slate-50 dark:hover:bg-slate-900/50">
+			<td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-200">{log.id}</td>
+			<td className="px-4 py-3 text-slate-600 dark:text-slate-400">{formatTimestamp(log.timestamp)}</td>
+			<td className="px-4 py-3">
+				<span
+					className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] ${badgeStyles[log.event_type] || "bg-slate-100 dark:bg-slate-500/15 text-slate-600 dark:text-slate-300 ring-1 ring-slate-200 dark:ring-slate-500/40"}`}
+				>
+					{log.event_type}
+				</span>
+			</td>
+			<td className="px-4 py-3 text-slate-600 dark:text-slate-400">{log.event_data}</td>
+		</tr>
+	);
+}
+
+export default function LogsTable({ onFullScreen, isFullScreen }) {
 	const [logs, setLogs] = useState([]);
 	const [hasError, setHasError] = useState(false);
 	const agentId = 1;
@@ -50,20 +68,32 @@ export default function LogsTable() {
 	};
 
 	return (
-		<section className="rounded-2xl border border-slate-800 bg-slate-950/80 p-6 shadow-[0_0_45px_rgba(15,23,42,0.35)]">
-			<div className="flex items-center justify-between">
+		<section className={`flex flex-col ${isFullScreen ? 'h-full' : 'h-[400px]'} rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] p-6 shadow-[0_0_45px_rgba(15,23,42,0.35)]`}>
+			<div className="flex items-center justify-between gap-4 shrink-0">
 				<div>
-					<p className="text-xs font-semibold uppercase tracking-[0.3em] text-slate-500">Intercepted Logs</p>
-					<h2 className="mt-2 text-lg font-semibold text-slate-100">Live Capture Stream</h2>
+					<p className="text-xs font-semibold uppercase tracking-[0.3em] text-slate-500 dark:text-slate-400">Intercepted Logs</p>
+					<h2 className="mt-2 text-lg font-semibold text-slate-900 dark:text-slate-100">Live Capture Stream</h2>
 				</div>
-				<span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">
-					Channel Active
-				</span>
+				<div className="flex items-center gap-3">
+					<span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">
+						Channel Active
+					</span>
+					{!isFullScreen && (
+						<button
+							className="text-red-500 hover:text-red-400 transition-colors"
+							title="Full Screen"
+							aria-label="Full Screen"
+							onClick={onFullScreen}
+						>
+							<Maximize2 className="h-5 w-5" />
+						</button>
+					)}
+				</div>
 			</div>
 
-			<div className="mt-6 overflow-hidden rounded-xl border border-slate-800">
-				<table className="min-w-full divide-y divide-slate-800 text-left text-sm">
-					<thead className="bg-slate-900/60 text-xs uppercase tracking-[0.2em] text-slate-400">
+			<div className="mt-6 flex-1 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-slate-50 dark:[&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 dark:[&::-webkit-scrollbar-thumb]:bg-slate-700">
+				<table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-sm relative">
+					<thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400 sticky top-0 z-10">
 						<tr>
 							<th className="px-4 py-3 font-semibold">Log ID</th>
 							<th className="px-4 py-3 font-semibold">Timestamp</th>
@@ -71,27 +101,16 @@ export default function LogsTable() {
 							<th className="px-4 py-3 font-semibold">Event Data</th>
 						</tr>
 					</thead>
-					<tbody className="divide-y divide-slate-800 text-slate-300">
+					<tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-600 dark:text-slate-300">
 						{logs.length === 0 ? (
 							<tr>
-								<td colSpan={4} className="px-4 py-6 text-center text-sm text-slate-500">
+								<td colSpan={4} className="px-4 py-6 text-center text-sm text-slate-500 dark:text-slate-400">
 									{hasError ? "Listening for incoming connections..." : "Listening for incoming connections..."}
 								</td>
 							</tr>
 						) : (
 							logs.map((log) => (
-								<tr key={log.id} className="transition hover:bg-slate-900/50">
-									<td className="px-4 py-3 font-semibold text-slate-200">{log.id}</td>
-									<td className="px-4 py-3 text-slate-400">{formatTimestamp(log.timestamp)}</td>
-									<td className="px-4 py-3">
-										<span
-											className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] ${badgeStyles[log.event_type] || "bg-slate-500/15 text-slate-300 ring-1 ring-slate-500/40"}`}
-										>
-											{log.event_type}
-										</span>
-									</td>
-									<td className="px-4 py-3 text-slate-400">{log.event_data}</td>
-								</tr>
+								<LogRow key={log.id} log={log} formatTimestamp={formatTimestamp} />
 							))
 						)}
 					</tbody>
