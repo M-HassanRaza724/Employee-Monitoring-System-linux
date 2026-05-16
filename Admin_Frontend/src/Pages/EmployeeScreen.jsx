@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import { useLocation } from "react-router-dom";
-import SystemOverview from "./SystemOverview";
-import ActiveProcesses from "./ActiveProcesses";
-import LogsTable from "./LogsTable";
-import CommandTerminal from "./CommandTerminal";
+import SystemOverview from "../components/SystemOverview";
+import ActiveProcesses from "../components/ActiveProcesses";
+import LogsTable from "../components/LogsTable";
+import CommandTerminal from "../components/CommandTerminal";
 import { Download, MonitorPlay, X } from "lucide-react";
 
 export default function EmployeeScreen() {

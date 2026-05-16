@@ -1,6 +1,12 @@
-export default function NotificationsPage({ notifications = [], markAsRead }) {
+import { useOutletContext } from "react-router-dom";
+
+export default function NotificationsPage() {
+  const { notifications = [], markAsRead } = useOutletContext();
   return (
-    <section id="notifications" role="region" aria-label="Notifications" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] p-6 shadow-[0_0_40px_rgba(15,23,42,0.45)]">
+    <>
+      <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Notifications</h1>
+      <div className="mt-6">
+        <section id="notifications" role="region" aria-label="Notifications" className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] p-6 shadow-[0_0_40px_rgba(15,23,42,0.45)]">
       <div className="flex items-center justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.35em] text-slate-500 dark:text-slate-400">Notifications</p>
@@ -48,5 +54,7 @@ export default function NotificationsPage({ notifications = [], markAsRead }) {
         )}
       </div>
     </section>
+      </div>
+    </>
   );
 }
