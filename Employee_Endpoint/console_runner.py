@@ -26,7 +26,7 @@ from network_client import EndpointCourier, resolve_admin_backend
 
 def main():
     logging.info("==================================================")
-    logging.info("🔥 INITIATING DISCOVERY TEST 🔥")
+    logging.info(" INITIATING DISCOVERY TEST ")
     logging.info("==================================================")
 
     # ── Phase 1: Server Discovery ─────────────────────────────────────
@@ -50,7 +50,7 @@ def main():
     try:
         ip_address = socket.gethostbyname(hostname)
     except Exception:
-        print("[!] Discovery failed. Check if Backend is running and broadcasting.")
+        logging.info("[!] Discovery failed. Check if Backend is running and broadcasting.")
         ip_address = "127.0.0.1"
     os_version = platform.platform()
 

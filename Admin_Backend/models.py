@@ -1,12 +1,14 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean,Enum as SQLEnum
 from sqlalchemy.sql import func
 from database import Base
+from enum import LogEventType, CommandStatus, RemoteCommandStatus, NotificationType
 
 class Agent(Base):
     __tablename__ = "agents"
 
     id = Column(Integer, primary_key=True, index=True)
     hostname = Column(String, index=True)
+    hwid = Column(String, unique=True, index=True)
     ip_address = Column(String)
     os_version = Column(String)
     # The beacon will update this timestamp so we know who is online
@@ -17,7 +19,7 @@ class Log(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     agent_id = Column(Integer, ForeignKey("agents.id"))
-    event_type = Column(String) # e.g., "Keystroke", "Process", "USB"
+    event_type = Column(SQLEnum(LogEventType)) # e.g., "Keystroke", "Process", "USB"
     event_data = Column(String) # The actual logged text
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
 

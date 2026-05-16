@@ -165,6 +165,7 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 				self.courier = network_client.EndpointCourier()
 				if self.base_url:
 					self.courier.set_base_url(self.base_url)
+				self.courier.start()
 
 			# 0. Registration Phase
 			if self.agent_id is None:
@@ -179,29 +180,35 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 					return
 				self.logger.info(f"Agent registered successfully with ID: {self.agent_id}")
 
-			# 1. Collect Telemetry
+			import queue
+			import models
+
 			processes = monitoring_core.get_running_processes()
 			drives = monitoring_core.detect_current_drives()
 			peripherals = monitoring_core.detect_peripheral_drives(drives)
+			active_window = monitoring_core.get_active_window()
+			screenshot = monitoring_core.capture_screenshot()
+			browser_history = monitoring_core.extract_browser_history(hours_back=1)
 
-			# 2. Upload Telemetry separately
-			self.courier.upload_telemetry(self.agent_id, "processes", {"processes": processes})
-			self.courier.upload_telemetry(self.agent_id, "drives", {"drives": peripherals})
+			telemetry_events = [
+				("processes", {"processes": processes}),
+				("drives", {"drives": peripherals}),
+				("active_window", {"active_window": active_window}),
+				("screenshot", {"screenshot": screenshot}),
+				("browser_history", {"browser_history": browser_history})
+			]
 
-			# 3. Poll Beacon and Process remote commands
-			commands = self.courier.poll_beacon(self.agent_id)
-			for cmd in commands:
-				if cmd and cmd.startswith("kill "):
-					try:
-						pid = int(cmd.split(" ")[1])
-						self.logger.info(f"Received kill command for PID {pid}")
-						success, msg = monitoring_core.kill_process(pid)
-						if success:
-							self.logger.info(f"Kill command for PID {pid} success: {success}")
-						else:
-							self.logger.error(f"Kill command for PID {pid} failed. Reason: {msg}")
-					except ValueError:
-						self.logger.error(f"Failed to parse PID from command: {cmd}")
+			for event_type, payload in telemetry_events:
+				log = models.TelemetryLog(
+					agent_id=str(self.agent_id),
+					event_type=event_type,
+					payload=payload,
+					timestamp=time.time()
+				)
+				try:
+					monitoring_core.telemetry_queue.put_nowait(log)
+				except queue.Full:
+					pass
 
 		except Exception as exc:  # pragma: no cover - runtime safety path
 			self.logger.exception("Monitoring iteration failed: %s", exc)

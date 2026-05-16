@@ -11,7 +11,31 @@ router = APIRouter(prefix="/api/agent", tags=["Agent Operations"])
 
 @router.post("/register", response_model=schemas.AgentResponse)
 def register_agent(agent_data: schemas.AgentRegister, db: Session = Depends(get_db)):
-    """Agent calls this once on startup to get an ID."""
+    """Registers a new agent OR returns the ID of an existing one."""
+    
+    # 1. Check if this machine has already registered in the past
+    existing_agent = db.query(models.Agent).filter(models.Agent.hwid == agent_data.hwid).first()
+    
+    if existing_agent:
+        if existing_agent.hostname != agent_data.hostname:
+            
+            alert_msg = (
+                f"EVASION ALERT: Agent #{existing_agent.id} changed their "
+                f"hostname from '{existing_agent.hostname}' to '{agent_data.hostname}'."
+            )
+            
+            new_alert = models.Notification(message=alert_msg, type="Warning")
+            db.add(new_alert)
+            
+            existing_agent.hostname = agent_data.hostname
+
+        # Machine rebooted. Update its IP in case it changed, and return the old ID
+        existing_agent.ip_address = agent_data.ip_address
+        db.commit()
+        db.refresh(existing_agent)
+        return existing_agent
+        
+    # 2. Never seen this HWID before. Create a brand new agent.
     db_agent = models.Agent(**agent_data.model_dump())
     db.add(db_agent)
     db.commit()
@@ -70,7 +94,3 @@ def upload_screenshot(agent_id: int, file: UploadFile = File(...), db: Session =
         shutil.copyfileobj(file.file, buffer)
         
     return {"status": "success", "message": "Screenshot secured.", "saved_path": file_path}
-
-# only for checking connectivity from employee side
-@router.get("/health")
-def health(): return {"status": "ok"}

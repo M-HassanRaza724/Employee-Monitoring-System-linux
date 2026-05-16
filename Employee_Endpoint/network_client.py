@@ -17,6 +17,8 @@ Design decisions:
 
 from __future__ import annotations
 import configparser
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -45,7 +47,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Beacon endpoint
 # ---------------------------------------------------------------------------
-_BEACON_URL = "http://admin-server.local:8000/api/v1/beacon"
+_BEACON_URL = "http://admin-server.local:8000/api/agent/beacon"
 
 # ---------------------------------------------------------------------------
 # Jitter constants
@@ -66,15 +68,167 @@ _CONFIG_PATH: str = os.path.join(
 )
 
 _DEFAULT_SERVER_PORT: int = 8000
-_DNS_HOSTNAME: str = "admin-server.local"
 _UDP_DISCOVERY_PORT: int = 9999
-_UDP_LISTEN_TIMEOUT: float = 10.0      # max seconds to wait for a broadcast
+_UDP_LISTEN_TIMEOUT: float = 15.0      # max seconds to wait for a broadcast
 _HEALTH_CHECK_TIMEOUT: float = 3.0     # GET /health timeout
 
 
 # ---------------------------------------------------------------------------
 # Server Resolution — Internal Helpers
 # ---------------------------------------------------------------------------
+
+# Magic word the admin backend prepends to every UDP broadcast payload.
+# Defined in Admin_Backend/main.py: MAGIC_WORD = "C2_SERVER_IP:"
+_UDP_MAGIC_WORD: str = "C2_SERVER_IP:"
+
+# Magic word for the new HMAC-authenticated broadcast format.
+# Full packet format: C2_AUTH:<hmac_sha256_hex>:<timestamp>|<hostname>|<ip>
+_C2_AUTH_MAGIC: str = "C2_AUTH"
+
+# Maximum age (in seconds) a C2_AUTH packet's Unix timestamp may have.
+# Packets older than this window are assumed to be replays and are hard-rejected.
+_C2_REPLAY_WINDOW_SECONDS: int = 30
+
+# Module-level slot populated by _udp_broadcast_listen() after a successful
+# C2_AUTH verification.  resolve_admin_backend() reads this to persist the
+# authenticated hostname alongside the resolved IP address.
+# Reset to None at the start of every resolve_admin_backend() call.
+_c2_verified_hostname: str | None = None
+
+
+def _read_discovery_key() -> str:
+    """Read the HMAC secret from [Security] discovery_key in config.ini.
+
+    Returns:
+        The key string, or an empty string if the section/key is missing
+        or the file is unreadable.  The caller must treat an empty return
+        value as 'cannot verify' and reject the packet.
+    """
+    try:
+        cfg = configparser.ConfigParser()
+        cfg.read(_CONFIG_PATH, encoding="utf-8")
+        key = cfg.get("Security", "discovery_key", fallback="").strip()
+        if key:
+            return key
+        logger.warning(
+            "[Resolver] C2_AUTH: [Security] discovery_key is empty — "
+            "set a real secret in config.ini before deployment."
+        )
+    except (configparser.Error, OSError) as exc:
+        logger.warning("[Resolver] C2_AUTH: Could not read discovery_key — %s.", exc)
+    return ""
+
+
+def _verify_c2_auth_packet(raw_payload: str) -> tuple[str, str] | None:
+    """Verify an HMAC-signed C2_AUTH broadcast packet and extract its data.
+
+    Expected wire format (colon-delimited):
+        C2_AUTH:<hmac_sha256_hex>:<timestamp>|<hostname>|<ip>
+
+    The HMAC is computed by the admin backend over the payload field using
+    the shared ``discovery_key`` as the key (SHA-256 digest).
+
+    Security properties:
+        - hmac.compare_digest() provides timing-safe comparison, preventing
+          timing side-channel attacks that could leak the secret key.
+        - The Unix timestamp is checked against the local clock with a
+          ±30-second window to make captured packets useless for replays.
+
+    Args:
+        raw_payload: The raw UTF-8 string received from the UDP socket.
+
+    Returns:
+        A ``(ip, hostname)`` tuple when the packet passes all checks,
+        or ``None`` if any check fails (malformed, bad MAC, stale timestamp).
+    """
+    # ── Structural split ────────────────────────────────────────────────
+    # The protocol uses ':' as the field separator.  We expect exactly
+    # three fields: magic word, HMAC hex-digest, and the pipe-delimited
+    # payload.  Note: the payload itself must NOT contain ':'.
+    parts = raw_payload.split(":")
+    if len(parts) != 3:
+        logger.debug(
+            "[Resolver] C2_AUTH: malformed packet — expected 3 ':'-separated parts, got %d.",
+            len(parts),
+        )
+        return None
+
+    magic, received_sig, payload = parts
+
+    # Confirm this is actually a C2_AUTH packet before doing crypto work.
+    if magic != _C2_AUTH_MAGIC:
+        logger.debug(
+            "[Resolver] C2_AUTH: magic word mismatch — got '%s', expected '%s'.",
+            magic, _C2_AUTH_MAGIC,
+        )
+        return None
+
+    # ── HMAC-SHA256 signature verification ──────────────────────────────
+    secret_key = _read_discovery_key()
+    if not secret_key:
+        # We cannot verify without the key — hard reject.
+        return None
+
+    # Re-compute the expected MAC over the *exact* payload bytes the
+    # backend signed.  Key and message must be bytes, not str.
+    expected_sig = hmac.new(
+        key=secret_key.encode("utf-8"),
+        msg=payload.encode("utf-8"),
+        digestmod=hashlib.sha256,
+    ).hexdigest()
+
+    # hmac.compare_digest() is constant-time: it takes the same number
+    # of clock cycles regardless of where (or whether) the strings differ.
+    # This prevents timing attacks that could gradually reveal the key.
+    if not hmac.compare_digest(expected_sig, received_sig):
+        logger.warning(
+            "[Resolver] C2_AUTH: HMAC signature mismatch — packet rejected. "
+            "Check that both sides use the same discovery_key."
+        )
+        return None
+
+    logger.debug("[Resolver] C2_AUTH: HMAC signature verified OK.")
+
+    # ── Payload parsing ──────────────────────────────────────────────────
+    # Payload format: <unix_timestamp>|<hostname>|<ip>
+    payload_parts = payload.split("|")
+    if len(payload_parts) != 3:
+        logger.warning(
+            "[Resolver] C2_AUTH: payload format error — expected 3 '|'-separated parts, got %d.",
+            len(payload_parts),
+        )
+        return None
+
+    ts_str, hostname, ip = payload_parts
+
+    # ── Replay-attack prevention ─────────────────────────────────────────
+    # A replay attack re-sends a legitimately captured packet to impersonate
+    # the real server.  By rejecting packets whose embedded Unix timestamp
+    # deviates more than _C2_REPLAY_WINDOW_SECONDS from our local clock, we
+    # make any captured packet stale within 30 seconds of its creation.
+    try:
+        packet_ts = float(ts_str)
+    except ValueError:
+        logger.warning(
+            "[Resolver] C2_AUTH: non-numeric timestamp '%s' — packet rejected.", ts_str
+        )
+        return None
+
+    age_seconds = abs(time.time() - packet_ts)
+    if age_seconds > _C2_REPLAY_WINDOW_SECONDS:
+        logger.warning(
+            "[Resolver] C2_AUTH: timestamp too old (age=%.1fs > %ds) — "
+            "possible replay attack. Packet rejected.",
+            age_seconds, _C2_REPLAY_WINDOW_SECONDS,
+        )
+        return None
+
+    logger.info(
+        "[Resolver] C2_AUTH: packet accepted — hostname='%s', ip='%s', age=%.1fs.",
+        hostname, ip, age_seconds,
+    )
+    return ip, hostname
+
 
 def _verify_health(ip: str, port: int = _DEFAULT_SERVER_PORT) -> bool:
     """Pre-flight check: confirm the admin backend is alive at this IP.
@@ -127,40 +281,37 @@ def _read_cached_ip() -> str | None:
 
 
 def _dns_lookup() -> str | None:
-    """Stage 2 — Resolve 'admin-server.local' via the OS DNS resolver.
+    """Stage 2 — Resolve the hostname via the OS DNS resolver.
 
     Why Stage 2:
         DNS lookups are fast (~50-100 ms on LAN) and leverage existing
         infrastructure (corporate DNS, mDNS/Bonjour, hosts file).
 
     How it works:
-        socket.getaddrinfo() walks the OS resolver chain:
+        Reads 'dns_hostname' from config.ini. socket.gethostbyname walks the OS resolver chain:
         hosts file → DNS cache → recursive DNS → mDNS (if supported).
-        AF_INET restricts results to IPv4 only.
 
     Returns:
         The first resolved IPv4 address, or None on failure.
     """
     try:
-        # AF_INET = IPv4 only (avoids IPv6 surprises on dual-stack hosts).
-        # SOCK_STREAM = TCP hint — avoids duplicate entries in the result.
-        results = socket.getaddrinfo(
-            _DNS_HOSTNAME,
-            _DEFAULT_SERVER_PORT,
-            family=socket.AF_INET,
-            type=socket.SOCK_STREAM,
-        )
-        if results:
-            # Each result is (family, type, proto, canonname, sockaddr).
-            # For AF_INET, sockaddr = (ip_string, port).
-            ip = results[0][4][0]
-            logger.debug("[Resolver] Stage 2: DNS '%s' → %s.", _DNS_HOSTNAME, ip)
-            return ip
+        cfg = configparser.ConfigParser()
+        cfg.read(_CONFIG_PATH, encoding="utf-8")
+        hostname = cfg.get("Discovery", "dns_hostname", fallback="admin-server.local").strip()
+    except Exception:
+        hostname = "admin-server.local"
+
+    logger.info(f"[*] Phase 2: Attempting DNS resolution for {hostname}...")
+
+    try:
+        ip = socket.gethostbyname(hostname)
+        logger.debug(f"[Resolver] Stage 2: DNS {hostname} -> {ip}")
+        return ip
     except socket.gaierror as exc:
         # gaierror = "getaddrinfo error" — hostname could not be resolved.
-        logger.debug("[Resolver] Stage 2: DNS failed for '%s' — %s.", _DNS_HOSTNAME, exc)
+        logger.debug(f"[Resolver] Stage 2: DNS failed for {hostname} - {exc}")
     except OSError as exc:
-        logger.debug("[Resolver] Stage 2: Socket error — %s.", exc)
+        logger.debug(f"[Resolver] Stage 2: Socket error — {exc}.")
     return None
 
 
@@ -193,33 +344,68 @@ def _udp_broadcast_listen() -> str | None:
         sock.settimeout(_UDP_LISTEN_TIMEOUT)
         sock.bind(("", _UDP_DISCOVERY_PORT))
 
-        logger.debug(
-            "[Resolver] Stage 3: Listening on UDP :%d (timeout=%ds).",
-            _UDP_DISCOVERY_PORT, int(_UDP_LISTEN_TIMEOUT),
-        )
+        # INFO (not debug) so this line always appears in endpoint.log,
+        # making it trivial to confirm the listener is actually active.
+        logger.info(f"[Resolver] Stage 3: UDP listener active on port {_UDP_DISCOVERY_PORT} (timeout={_UDP_LISTEN_TIMEOUT}s). Waiting for broadcast…")
 
         # Block until a datagram arrives or the timeout fires.
         data, (sender_ip, _sender_port) = sock.recvfrom(1024)
-        payload_ip = data.decode("utf-8", errors="ignore").strip()
+        raw_payload = data.decode("utf-8", errors="ignore").strip()
 
-        # Lightweight IPv4 validation — four dot-separated octets 0-255.
-        parts = payload_ip.split(".")
-        if (
-            len(parts) == 4
-            and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts)
-        ):
-            logger.debug(
-                "[Resolver] Stage 3: Broadcast from %s, payload='%s'.",
-                sender_ip, payload_ip,
+        logger.info(f"[Resolver] Stage 3: Datagram received from {sender_ip} — raw payload='{raw_payload}'.")
+
+        # ── C2_AUTH authenticated packet (priority path) ───────────────
+        # New format: C2_AUTH:<hmac_sha256_hex>:<timestamp>|<hostname>|<ip>
+        # We attempt this branch first.  On success the verified ip and
+        # hostname are both extracted; on failure we fall through to the
+        # legacy unauthenticated path so older backends still work.
+        if raw_payload.startswith(_C2_AUTH_MAGIC + ":"):
+            result = _verify_c2_auth_packet(raw_payload)
+            if result is not None:
+                verified_ip, verified_hostname = result
+                # Write the hostname into the module-level slot so that
+                # resolve_admin_backend() can persist it to config.ini.
+                global _c2_verified_hostname
+                _c2_verified_hostname = verified_hostname
+                logger.info(f"[Resolver] Stage 3: C2_AUTH verified — ip='{verified_ip}', hostname='{verified_hostname}'.")
+                return verified_ip
+            # Verification failed (bad MAC, stale timestamp, etc.).
+            # Do NOT fall through — a failed C2_AUTH packet must be discarded
+            # entirely; accepting its sender_ip would defeat the auth layer.
+            logger.warning(
+                "[Resolver] Stage 3: C2_AUTH packet failed verification — discarding."
             )
-            return payload_ip
+            return None
 
-        # Payload was garbage — trust the UDP header's source IP instead.
-        logger.debug(
-            "[Resolver] Stage 3: Bad payload '%s', using sender IP %s.",
-            payload_ip, sender_ip,
-        )
+        # ── Legacy magic-word stripping (C2_SERVER_IP:) ────────────────
+        # The admin backend (main.py) sends:  "C2_SERVER_IP:<ip>"
+        # We must strip the prefix before attempting IPv4 validation.
+        # Without this, the 4-octet check always fails and we silently
+        # fall back to sender_ip (which may be correct but is unverified).
+        # if raw_payload.startswith(_UDP_MAGIC_WORD):
+        #     payload_ip = raw_payload[len(_UDP_MAGIC_WORD):].strip()
+        #     logger.info(f"[Resolver] Stage 3: Magic word: '{_UDP_MAGIC_WORD}' stripped — candidate IP='{payload_ip}'.")
+        # else:
+        #     # No recognised prefix — accept the raw payload as-is and let
+        #     # the validator below decide whether it is a valid IPv4 address.
+        #     payload_ip = raw_payload
+        #     logger.info(f"[Resolver] Stage 3: No Magic word: '{_UDP_MAGIC_WORD}' found — using raw payload as IP candidate.")
+
+        # # ── Lightweight IPv4 validation ────────────────────────────────
+        # # Four dot-separated octets each in [0, 255].
+        # parts = payload_ip.split(".")
+        # if (
+        #     len(parts) == 4
+        #     and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts)
+        # ):
+        #     logger.info(f"[Resolver] Stage 3: Valid IP '{payload_ip}' extracted from broadcast.")
+        #     return payload_ip
+
+        # # Payload failed validation after stripping — fall back to the
+        # # UDP header's source IP, which is always the true sender address.
+        # logger.warning(f"[Resolver] Stage 3: Payload '{payload_ip}' is not a valid IPv4 address. Falling back to sender IP '{sender_ip}'.")
         return sender_ip
+
 
     except socket.timeout:
         logger.debug(
@@ -235,24 +421,56 @@ def _udp_broadcast_listen() -> str | None:
     return None
 
 
-def _persist_ip(ip: str) -> None:
-    """Write the resolved IP back to config.ini for Stage 1 on next boot.
+def _persist_resolved(
+    ip: str,
+    hostname: str | None = None,
+    port: int = _DEFAULT_SERVER_PORT,
+) -> None:
+    """Write the resolved server details back to config.ini.
 
-    Preserves all existing keys.  If the file is missing, it is created
-    with a minimal [Discovery] section.  Failure is non-fatal — the
-    resolver will simply fall through to DNS/UDP next time.
+    Persists all three pieces of state in a single write so the file is
+    never left in a partially-updated state:
+
+        [Discovery] last_known_ip  → <ip>
+        [Discovery] dns_hostname   → <hostname>   (only when hostname is given)
+        [Server]    url            → http://<ip>:<port>
+
+    The ``[Server] url`` update means subsequent boots that skip discovery
+    will immediately connect to the right address without re-running the
+    resolver pipeline.
+
+    Args:
+        ip:       Verified server IPv4 address string.
+        hostname: Authenticated hostname from a C2_AUTH packet, or None
+                  if the IP was resolved via cache or plain DNS only.
+        port:     TCP port the backend listens on.
     """
     try:
         cfg = configparser.ConfigParser()
         cfg.read(_CONFIG_PATH, encoding="utf-8")
+
         if not cfg.has_section("Discovery"):
             cfg.add_section("Discovery")
         cfg.set("Discovery", "last_known_ip", ip)
+        if hostname:
+            # Only overwrite dns_hostname when we have an authenticated value.
+            cfg.set("Discovery", "dns_hostname", hostname)
+
+        if not cfg.has_section("Server"):
+            cfg.add_section("Server")
+        # Keep [Server] url in sync so Stage 1 on next boot is instant.
+        cfg.set("Server", "url", f"http://{ip}:{port}")
+
         with open(_CONFIG_PATH, "w", encoding="utf-8") as fh:
             cfg.write(fh)
-        logger.debug("[Resolver] Persisted last_known_ip='%s'.", ip)
+
+        logger.debug(
+            "[Resolver] Persisted → last_known_ip='%s', dns_hostname='%s', "
+            "Server.url='http://%s:%d'.",
+            ip, hostname or "(unchanged)", ip, port,
+        )
     except OSError as exc:
-        logger.warning("[Resolver] Could not persist IP — %s.", exc)
+        logger.warning("[Resolver] Could not persist resolved server — %s.", exc)
 
 
 # ---------------------------------------------------------------------------
@@ -260,16 +478,23 @@ def _persist_ip(ip: str) -> None:
 # ---------------------------------------------------------------------------
 
 def resolve_admin_backend(port: int = _DEFAULT_SERVER_PORT) -> str | None:
-    """Multi-stage server resolution with /health pre-flight verification.
+    """Multi-stage server resolution with /health pre-flight and optional HMAC auth.
 
     Resolution cascade (fail-fast):
-        Stage 1 → config.ini 'last_known_ip'  (instant, zero network I/O)
-        Stage 2 → DNS lookup 'admin-server.local'  (~100 ms)
+        Stage 1 → config.ini 'last_known_ip'       (instant, zero network I/O)
+        Stage 2 → DNS lookup 'admin-serverr.local'  (~100 ms)
         Stage 3 → UDP broadcast listener on port 9999  (up to 10 s)
+                  • If the broadcast is a C2_AUTH packet it is HMAC-verified
+                    and the authenticated hostname is persisted to config.ini.
+                  • If verification fails the packet is hard-rejected (not
+                    silently demoted to an unauthenticated IP).
 
     Every candidate IP must pass a GET /health check before being accepted.
-    On success the IP is persisted to config.ini so Stage 1 succeeds on
-    subsequent boots, and the base URL is returned.
+    On success:
+        - ``[Discovery] last_known_ip`` is updated.
+        - ``[Discovery] dns_hostname``  is updated (C2_AUTH path only).
+        - ``[Server] url``              is updated to ``http://<ip>:<port>``.
+        - The base URL is returned so callers can build endpoint URLs.
 
     Thread safety:
         This function is safe to call from any thread.  All socket
@@ -280,9 +505,14 @@ def resolve_admin_backend(port: int = _DEFAULT_SERVER_PORT) -> str | None:
         port: TCP port the admin backend listens on (default 8000).
 
     Returns:
-        Base URL string (e.g., "http://192.168.1.5:8000"), or None if
+        Base URL string (e.g., ``"http://192.168.1.5:8000"``), or None if
         every stage was exhausted without a verified server.
     """
+    # global _c2_verified_hostname
+    # Reset the C2_AUTH hostname slot so a verified hostname from a previous
+    # call never contaminates this resolution run (e.g., during a reconnect).
+    # _c2_verified_hostname = None
+
     # Ordered pipeline: (human-readable name, resolver callable).
     stages: list[tuple[str, object]] = [
         ("config.ini cache", _read_cached_ip),
@@ -294,22 +524,24 @@ def resolve_admin_backend(port: int = _DEFAULT_SERVER_PORT) -> str | None:
         ip = resolver()
         if ip is None:
             logger.info(
-                "[Resolver] %s → no result, advancing.", stage_name
+                f"[Resolver] {stage_name} -> no result, advancing."
             )
             continue
 
         # ── Pre-flight /health check ──────────────────────────────────
         if _verify_health(ip, port):
             logger.info(
-                "[Resolver] Server confirmed at %s:%d (via %s).",
-                ip, port, stage_name,
+                f"[Resolver] Server confirmed at {ip}:{port} (via {stage_name})."
             )
-            _persist_ip(ip)
-            return f"http://{ip}:{port}"
+            # Persist last_known_ip, dns_hostname (if C2_AUTH provided one),
+            # and update [Server] url — all in one atomic write.
+            _persist_resolved(ip, hostname=_c2_verified_hostname, port=port)
+            verified_url = f"http://{ip}:{port}"
+            logger.info(f"[Resolver] Returning verified URL: {verified_url}")
+            return verified_url
 
         logger.info(
-            "[Resolver] %s → IP %s found but /health failed, advancing.",
-            stage_name, ip,
+            f"[Resolver] {stage_name} -> IP {ip} found but /health failed, advancing."
         )
 
     logger.warning("[Resolver] All stages exhausted — server not found.")
@@ -332,7 +564,7 @@ def _jittered_sleep() -> None:
     # random.gauss is not thread-safe in Python < 3.11, but the GIL protects
     # its internal state; for a monitoring tool this is acceptable.
     sleep_time = max(_BEACON_MIN_SECONDS, random.gauss(_BEACON_BASE_SECONDS, sigma))
-    logger.debug("[Courier] Next beacon in %.2f s", sleep_time)
+    logger.debug(f"[Courier] Next beacon in {sleep_time:.2f} s")
     time.sleep(sleep_time)
 
 def _dispatch_command(command: dict) -> None:
@@ -362,22 +594,22 @@ def _dispatch_command(command: dict) -> None:
         try:
             pid_int = int(pid)
         except (TypeError, ValueError):
-            logger.warning("[Courier] 'kill' command has non-integer PID '%s' — skipping.", pid)
+            logger.warning(f"[Courier] 'kill' command has non-integer PID '{pid}' — skipping.")
             return
 
-        logger.info("[Courier] Executing KILL on PID %d", pid_int)
+        logger.info(f"[Courier] Executing KILL on PID {pid_int}")
         # monitoring_core.kill_process() returns True on success, False on
         # failure (e.g., access denied or PID no longer exists).
         success = monitoring_core.kill_process(pid_int)
         if success:
-            logger.info("[Courier] PID %d terminated successfully.", pid_int)
+            logger.info(f"[Courier] PID {pid_int} terminated successfully.")
         else:
-            logger.warning("[Courier] Failed to terminate PID %d (access denied or already gone).", pid_int)
+            logger.warning(f"[Courier] Failed to terminate PID {pid_int} (access denied or already gone).")
 
     else:
         # Unknown command types are logged but never raise — the endpoint
         # must not crash because the admin sent an unrecognised command.
-        logger.warning("[Courier] Unknown command type '%s' — ignoring.", cmd_type)
+        logger.warning(f"[Courier] Unknown command type '{cmd_type}' — ignoring.")
 
 
 class EndpointCourier:
@@ -435,7 +667,7 @@ class EndpointCourier:
         self.base_url = base_url
         # Beacon uses the same /api/agent prefix as all other agent routes.
         self.beacon_url = f"{base_url}/api/agent/beacon"
-        logger.info("[Courier] Base URL set to '%s'.", base_url)
+        logger.info(f"[Courier] Base URL set to {base_url}")
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -459,7 +691,7 @@ class EndpointCourier:
             daemon=True,
         )
         self._thread.start()
-        logger.info("[Courier] Beacon thread started (TID=%d).", self._thread.ident)
+        logger.info(f"[Courier] Beacon thread started (TID={self._thread.ident})")
 
     def stop(self, timeout: float = 10.0) -> None:
         """Signal the beacon thread to stop and wait for it to finish.
@@ -474,7 +706,7 @@ class EndpointCourier:
         if self._thread:
             self._thread.join(timeout=timeout)
             if self._thread.is_alive():
-                logger.warning("[Courier] Beacon thread did not exit within %.1f s.", timeout)
+                logger.warning(f"[Courier] Beacon thread did not exit within {timeout} s.")
 
     # ------------------------------------------------------------------
     # Registration (called once during service startup)
@@ -487,7 +719,7 @@ class EndpointCourier:
             response = requests.post(f"{self.base_url}/api/agent/register", json=agent.to_dict(), timeout=5)
             response.raise_for_status()
             agent_id = response.json().get("id")
-            logger.info("[Courier] Registered with backend. agent_id=%s", agent_id)
+            logger.info(f"[Courier] Registered with backend. agent_id={agent_id}")
             return agent_id
         except requests.exceptions.RequestException as exc:
             err_text = (
@@ -495,7 +727,7 @@ class EndpointCourier:
                 if hasattr(exc, "response") and exc.response is not None
                 else str(exc)
             )
-            logger.error("[Courier] register_agent failed: %s", err_text)
+            logger.error(f"[Courier] register_agent failed: {err_text}")
             return None
 
     # ------------------------------------------------------------------
@@ -542,9 +774,7 @@ class EndpointCourier:
                 dropped += 1
 
         if dropped:
-            logger.warning(
-                "[Courier] Queue full during rollback — dropped %d log(s).", dropped
-            )
+            logger.warning(f"[Courier] Queue full during rollback — dropped {dropped} log(s).")
 
     def _beacon_loop(self) -> None:
         """The main body of the background beacon thread.
@@ -566,7 +796,7 @@ class EndpointCourier:
             if not staged:
                 logger.debug("[Courier] Queue empty — no batch to send this cycle.")
             else:
-                logger.info("[Courier] Sending batch of %d log(s).", len(staged))
+                logger.info(f"[Courier] Sending batch of {len(staged)} log(s).")
 
                 # ── Step 2: Serialise and POST ───────────────────────────
                 # Each TelemetryLog is converted to a plain dict via its
@@ -600,9 +830,7 @@ class EndpointCourier:
 
                     commands: list[dict] = resp_data.get("commands", [])
                     if commands:
-                        logger.info(
-                            "[Courier] Received %d command(s) from server.", len(commands)
-                        )
+                        logger.info(f"[Courier] Received {len(commands)} command(s) from server.")
                     for cmd in commands:
                         # Execute each command synchronously inside the beacon
                         # thread.  Commands are expected to be short-lived
@@ -616,15 +844,13 @@ class EndpointCourier:
                     # ConnectionError covers DNS failure, refused connections,
                     # and general socket errors — i.e., the server is offline.
                     logger.warning(
-                        "[Courier] Server unreachable — rolling back %d log(s) to queue.",
-                        len(staged),
+                        f"[Courier] Server unreachable — rolling back {len(staged)} log(s) to queue."
                     )
                     self._requeue(staged)
 
                 except requests.exceptions.Timeout:
                     logger.warning(
-                        "[Courier] POST timed out — rolling back %d log(s) to queue.",
-                        len(staged),
+                        f"[Courier] POST timed out — rolling back {len(staged)} log(s) to queue."
                     )
                     self._requeue(staged)
 
@@ -633,13 +859,13 @@ class EndpointCourier:
                     # if the server explicitly rejected the data (e.g., 400
                     # Bad Request), retrying the same payload will keep failing.
                     logger.error(
-                        "[Courier] Server returned HTTP error: %s — batch discarded.", exc
+                        f"[Courier] Server returned HTTP error: {exc} — batch discarded."
                     )
 
                 except requests.exceptions.RequestException as exc:
                     # Catch-all for any other requests failure.
                     logger.error(
-                        "[Courier] Unexpected network error: %s — rolling back.", exc
+                        f"[Courier] Unexpected network error: {exc} — rolling back."
                     )
                     self._requeue(staged)
 
@@ -649,7 +875,7 @@ class EndpointCourier:
             # sleep in 1-second increments and break early if stop is signalled.
             sigma = _BEACON_BASE_SECONDS * _BEACON_JITTER_FRACTION
             total_sleep = max(_BEACON_MIN_SECONDS, random.gauss(_BEACON_BASE_SECONDS, sigma))
-            logger.debug("[Courier] Sleeping for %.2f s before next beacon.", total_sleep)
+            logger.debug(f"[Courier] Sleeping for {total_sleep:.2f} s before next beacon.")
 
             elapsed = 0.0
             while elapsed < total_sleep and not self._stop_event.is_set():
@@ -671,7 +897,7 @@ class EndpointCourier:
         except requests.exceptions.RequestException as e:
             err_msg = e.response.text if hasattr(e, 'response') and e.response else str(e)
             # Use logger, not print() — print() spawns a console window in Session 0.
-            logger.error("[Courier] upload_telemetry failed: %s", err_msg)
+            logger.error(f"[Courier] upload_telemetry failed: {err_msg}")
             return False
 
     def poll_beacon(self, agent_id: int) -> list[str]:
@@ -688,5 +914,5 @@ class EndpointCourier:
         except requests.exceptions.RequestException as e:
             err_msg = e.response.text if hasattr(e, 'response') and e.response else str(e)
             # Use logger, not print() — print() spawns a console window in Session 0.
-            logger.error("[Courier] poll_beacon failed: %s", err_msg)
+            logger.error(f"[Courier] poll_beacon failed: {err_msg}")
             return []

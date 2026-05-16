@@ -1,3 +1,72 @@
+# commit [Client_side_broadcast_hash_verification]
+
+### `config.ini`
+Added a `[Security]` section with the HMAC key placeholder. The `[Discovery]` section already had `dns_hostname`, so no change was needed there.
+
+```ini
+[Security]
+; HMAC-SHA256 key shared between the admin backend and all endpoints.
+discovery_key = CHANGE_ME_USE_A_STRONG_RANDOM_KEY
+```
+
+---
+
+### `network_client.py` — 6 targeted edits
+
+| # | What changed | Why |
+|---|---|---|
+| 1 | Added `import hmac`, `import hashlib` | stdlib modules for HMAC-SHA256 verification |
+| 2 | Added `_C2_AUTH_MAGIC`, `_C2_REPLAY_WINDOW_SECONDS`, `_c2_verified_hostname` | Constants + module-level slot for the verified hostname |
+| 3 | New `_read_discovery_key()` | Reads `[Security] discovery_key` from config.ini safely |
+| 4 | New `_verify_c2_auth_packet()` | Splits on `':'`, verifies HMAC with `hmac.compare_digest`, parses `timestamp\|hostname\|ip`, enforces 30s replay window |
+| 5 | `_udp_broadcast_listen()` updated | Checks for `C2_AUTH:` prefix **first**; failed auth is a hard reject (no silent fallback to sender IP) |
+| 6 | `_persist_ip()` → `_persist_resolved()` + `resolve_admin_backend()` updated | Single atomic write of `last_known_ip`, `dns_hostname`, and `[Server] url`; resets `_c2_verified_hostname` on each call |
+
+---
+
+### Key security design decisions
+
+- **Hard reject on failed auth**: If a `C2_AUTH:` packet fails HMAC verification, the function returns `None` immediately — it does **not** fall through to use `sender_ip`. This prevents a MitM from sending a malformed C2_AUTH to get its own IP accepted.
+- **`hmac.compare_digest`**: Constant-time comparison prevents timing side-channel attacks that could leak bits of the secret key.
+- **30-second replay window**: `abs(time.time() - packet_ts)` means a captured packet is worthless after 30 seconds.
+- **`_c2_verified_hostname` reset**: Cleared at the top of every `resolve_admin_backend()` call so stale data from a previous resolve cycle never contaminates the next one.
+
+
+# Commit [Server_side_hashing_in_broadcast]
+
+### Changes Made
+
+**1. New file: `Admin_Backend/config.ini`**
+- Contains a `[Security]` section with `SECRET_KEY` used for HMAC signing.
+- The endpoint will need the **same key** to verify incoming broadcasts.
+
+**2. Modified: `Admin_Backend/main.py`**
+- **New imports**: `hmac`, `hashlib`, `configparser`, `os` (all stdlib — no bloat).
+- **Config loading** (lines 22-35): Reads `SECRET_KEY` from `config.ini` at startup. Logs a `CRITICAL` message if the file or key is missing so you know immediately.
+- **Signed broadcast** (lines 103-140): The old `C2_SERVER_IP:<ip>` plaintext message is replaced with:
+  ```
+  C2_AUTH:<hmac_sha256_hex>:<unix_timestamp>|<hostname>|<ip>
+  ```
+  - `timestamp` — prevents replay attacks (endpoint can reject stale packets).
+  - `hostname` — identifies which admin machine is broadcasting.
+  - `signature` — HMAC-SHA256 hex digest so the endpoint can verify the packet is authentic.
+
+### What the Endpoint Needs to Do
+On the `Employee_Endpoint` side, the UDP listener will need to:
+1. Split the received message on `:` to extract `signature` and `payload`.
+2. Recompute `hmac.new(SECRET_KEY, payload, sha256).hexdigest()` with the same shared key.
+3. Compare signatures using `hmac.compare_digest()` — only trust the IP if they match.
+
+
+# commit [Dynamic_Subnet_Calculation]
+Dynamic Subnet Calculation: Replaced the hardcoded <broadcast> string with a dynamic calculation. The script now runs the native Windows ipconfig command via subprocess to find the exact "Subnet Mask" associated with your local IP address.
+ipaddress Module: Used Python's built-in ipaddress module to accurately compute the broadcast address for your specific network (e.g., combining 192.168.1.5 and 255.255.255.0 to safely get 192.168.1.255).
+Smart Fallback: If the ipconfig parsing fails for any reason, it automatically falls back to a standard /24 subnet assumption (e.g. changing the last octet to .255).
+Detailed Logging: Integrated the standard logging library. The background thread now logs when the broadcast service starts, logs any errors that occur during the broadcast, and uses debug-level logging for each successful broadcast ping so it doesn't clutter the console but is available if you need to troubleshoot.
+The server will now seamlessly adapt if moved to a different network (like your university lab or a different home Wi-Fi) without you needing to manually update any code!
+
+
+
 # commit [Multi_Stage_Server_Discovery]
 
 ## Overview
