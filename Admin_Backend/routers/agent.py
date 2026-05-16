@@ -11,7 +11,19 @@ router = APIRouter(prefix="/api/agent", tags=["Agent Operations"])
 
 @router.post("/register", response_model=schemas.AgentResponse)
 def register_agent(agent_data: schemas.AgentRegister, db: Session = Depends(get_db)):
-    """Agent calls this once on startup to get an ID."""
+    """Registers a new agent OR returns the ID of an existing one."""
+    
+    # 1. Check if this machine has already registered in the past
+    existing_agent = db.query(models.Agent).filter(models.Agent.mac_addr == agent_data.mac_addr).first()
+    
+    if existing_agent:
+        # Machine rebooted. Update its IP in case it changed, and return the old ID
+        existing_agent.ip_address = agent_data.ip_address
+        db.commit()
+        db.refresh(existing_agent)
+        return existing_agent
+        
+    # 2. Never seen this HWID before. Create a brand new agent.
     db_agent = models.Agent(**agent_data.model_dump())
     db.add(db_agent)
     db.commit()

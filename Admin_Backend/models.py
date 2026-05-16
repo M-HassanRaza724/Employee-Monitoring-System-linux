@@ -7,6 +7,7 @@ class Agent(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     hostname = Column(String, index=True)
+    mac_addr = Column(String, unique=True, index=True)
     ip_address = Column(String)
     os_version = Column(String)
     # The beacon will update this timestamp so we know who is online
