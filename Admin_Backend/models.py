@@ -1,7 +1,7 @@
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean,Enum as SQLEnum
 from sqlalchemy.sql import func
 from database import Base
-from enum import LogEventType, CommandStatus, RemoteCommandStatus, NotificationType
+from enums import LogEventType, CommandStatus, RemoteCommandStatus, NotificationType
 
 class Agent(Base):
     __tablename__ = "agents"

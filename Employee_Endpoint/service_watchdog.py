@@ -18,6 +18,9 @@ import servicemanager
 import win32event
 import win32service
 import win32serviceutil
+import winreg
+import uuid
+import configparser
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,6 +37,13 @@ SERVICE_DISPLAY_NAME = "Employee Endpoint Watchdog"
 SERVICE_DESCRIPTION = (
 	"Starts and supervises the endpoint monitoring core as a Windows service."
 )
+
+def _get_hardware_id() -> str:
+	try:
+		with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
+			return winreg.QueryValueEx(key, "MachineGuid")[0]
+	except Exception:
+		return str(uuid.getnode())
 
 
 def _ensure_module_path() -> None:
@@ -64,6 +74,31 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 		self.courier = None
 		self.agent_id = None
 		self.base_url = None   # Set by _discover_server() after resolution
+		self.last_known_hostname = None
+
+	def _load_saved_agent_id(self) -> int | None:
+		try:
+			config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
+			config = configparser.ConfigParser()
+			config.read(config_path)
+			if 'Identity' in config and 'agent_id' in config['Identity']:
+				return int(config['Identity']['agent_id'])
+		except Exception:
+			pass
+		return None
+
+	def _save_agent_id(self, agent_id: int) -> None:
+		try:
+			config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
+			config = configparser.ConfigParser()
+			config.read(config_path)
+			if 'Identity' not in config:
+				config.add_section('Identity')
+			config['Identity']['agent_id'] = str(agent_id)
+			with open(config_path, 'w') as f:
+				config.write(f)
+		except Exception:
+			pass
 
 	def SvcStop(self):
 		"""Tell the Service Control Manager that shutdown is in progress."""
@@ -169,15 +204,20 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 
 			# 0. Registration Phase
 			if self.agent_id is None:
+				self.agent_id = self._load_saved_agent_id()
+
+			if self.agent_id is None:
 				hostname = socket.gethostname()
 				ip_address = socket.gethostbyname(hostname)
 				os_version = platform.platform()
+				hardware_id = _get_hardware_id()
 				
-				self.agent_id = self.courier.register_agent(hostname, ip_address, os_version)
+				self.agent_id = self.courier.register_agent(hostname, ip_address, os_version, hardware_id)
 				if self.agent_id is None:
 					self.logger.warning("Failed to register agent. Backend might be offline. Retrying next cycle.")
 					time.sleep(5)
 					return
+				self._save_agent_id(self.agent_id)
 				self.logger.info(f"Agent registered successfully with ID: {self.agent_id}")
 
 			import queue
@@ -190,6 +230,14 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 			screenshot = monitoring_core.capture_screenshot()
 			browser_history = monitoring_core.extract_browser_history(hours_back=1)
 
+			notifier_running = any(p.get("name", "").lower() == "notifierui.exe" for p in processes)
+
+			current_hostname = socket.gethostname()
+			if self.last_known_hostname is None:
+				self.last_known_hostname = current_hostname
+
+			has_drifted = (current_hostname != self.last_known_hostname)
+
 			telemetry_events = [
 				("processes", {"processes": processes}),
 				("drives", {"drives": peripherals}),
@@ -197,6 +245,19 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 				("screenshot", {"screenshot": screenshot}),
 				("browser_history", {"browser_history": browser_history})
 			]
+
+			if has_drifted:
+				telemetry_events.append((
+					"security_alert", 
+					{"message": f"Hostname changed from {self.last_known_hostname} to {current_hostname}"}
+				))
+				self.last_known_hostname = current_hostname
+
+			if not notifier_running:
+				telemetry_events.append((
+					"security_alert",
+					{"message": "notifierUI.exe is missing from the process list (UI Tampering)"}
+				))
 
 			for event_type, payload in telemetry_events:
 				log = models.TelemetryLog(

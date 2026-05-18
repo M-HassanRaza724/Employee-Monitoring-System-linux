@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
-from enum import LogEventType, CommandStatus, RemoteCommandStatus, NotificationType
+from enums import LogEventType, CommandStatus, RemoteCommandStatus, NotificationType
 
 # Used when the agent first runs on a new laptop
 class AgentRegister(BaseModel):
