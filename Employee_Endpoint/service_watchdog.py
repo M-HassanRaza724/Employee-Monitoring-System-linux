@@ -12,15 +12,15 @@ import logging
 import os
 import sys
 import time
+import json
 from typing import Callable, Optional
 
 import servicemanager
 import win32event
 import win32service
 import win32serviceutil
-import winreg
-import uuid
-import configparser
+
+from crypto_vault import HardwareFingerprinter, TPMController
 
 logging.basicConfig(
     level=logging.INFO,
@@ -38,14 +38,6 @@ SERVICE_DESCRIPTION = (
 	"Starts and supervises the endpoint monitoring core as a Windows service."
 )
 
-def _get_hardware_id() -> str:
-	try:
-		with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
-			return winreg.QueryValueEx(key, "MachineGuid")[0]
-	except Exception:
-		return str(uuid.getnode())
-
-
 def _ensure_module_path() -> None:
 	"""Add the endpoint folder to sys.path when running as a service.
 
@@ -57,7 +49,6 @@ def _ensure_module_path() -> None:
 	module_dir = os.path.dirname(os.path.abspath(__file__))
 	if module_dir not in sys.path:
 		sys.path.insert(0, module_dir)
-
 
 
 class EndpointWatchdogService(win32serviceutil.ServiceFramework):
@@ -72,33 +63,11 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 		self.stop_event = win32event.CreateEvent(None, 0, 0, None)
 		self.logger = logging.getLogger(SERVICE_NAME)
 		self.courier = None
-		self.agent_id = None
+		self.jwt_token = None
+		self.fingerprinter = HardwareFingerprinter()
+		self.tpm = TPMController()
 		self.base_url = None   # Set by _discover_server() after resolution
 		self.last_known_hostname = None
-
-	def _load_saved_agent_id(self) -> int | None:
-		try:
-			config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
-			config = configparser.ConfigParser()
-			config.read(config_path)
-			if 'Identity' in config and 'agent_id' in config['Identity']:
-				return int(config['Identity']['agent_id'])
-		except Exception:
-			pass
-		return None
-
-	def _save_agent_id(self, agent_id: int) -> None:
-		try:
-			config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.ini')
-			config = configparser.ConfigParser()
-			config.read(config_path)
-			if 'Identity' not in config:
-				config.add_section('Identity')
-			config['Identity']['agent_id'] = str(agent_id)
-			with open(config_path, 'w') as f:
-				config.write(f)
-		except Exception:
-			pass
 
 	def SvcStop(self):
 		"""Tell the Service Control Manager that shutdown is in progress."""
@@ -203,25 +172,21 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 				self.courier.start()
 
 			# 0. Registration Phase
-			if self.agent_id is None:
-				self.agent_id = self._load_saved_agent_id()
-
-			if self.agent_id is None:
+			if self.jwt_token is None:
 				hostname = socket.gethostname()
 				ip_address = socket.gethostbyname(hostname)
 				os_version = platform.platform()
-				hardware_id = _get_hardware_id()
+				hw_hashes = self.fingerprinter.get_hashes()
+				pub_key = self.tpm.generate_keys()
 				
-				self.agent_id = self.courier.register_agent(hostname, ip_address, os_version, hardware_id)
-				if self.agent_id is None:
+				self.jwt_token = self.courier.register_agent(
+					hostname, ip_address, os_version, hw_hashes, pub_key
+				)
+				if self.jwt_token is None:
 					self.logger.warning("Failed to register agent. Backend might be offline. Retrying next cycle.")
 					time.sleep(5)
 					return
-				self._save_agent_id(self.agent_id)
-				self.logger.info(f"Agent registered successfully with ID: {self.agent_id}")
-
-			import queue
-			import models
+				self.logger.info("Agent registered successfully. JWT Token acquired.")
 
 			processes = monitoring_core.get_running_processes()
 			drives = monitoring_core.detect_current_drives()
@@ -260,16 +225,16 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 				))
 
 			for event_type, payload in telemetry_events:
-				log = models.TelemetryLog(
-					agent_id=str(self.agent_id),
-					event_type=event_type,
-					payload=payload,
-					timestamp=time.time()
-				)
-				try:
-					monitoring_core.telemetry_queue.put_nowait(log)
-				except queue.Full:
-					pass
+				event_dict = {
+					"event_type": event_type,
+					"payload": payload,
+					"timestamp": time.time()
+				}
+				json_payload = json.dumps(event_dict)
+				signature = self.tpm.sign_payload(json_payload)
+				
+				# Queue the log directly to the courier
+				self.courier.enqueue_log(self.jwt_token, signature, json_payload)
 
 		except Exception as exc:  # pragma: no cover - runtime safety path
 			self.logger.exception("Monitoring iteration failed: %s", exc)

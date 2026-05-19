@@ -15,24 +15,8 @@ from datetime import datetime, timedelta
 import mss
 import sqlite3
 import shutil
-import queue
 import time
-import uuid
-
-from models import TelemetryLog
-
-# ---------------------------------------------------------------------------
-# Telemetry Queue
-# ---------------------------------------------------------------------------
-# A bounded FIFO queue shared by all sensor threads.
-# maxsize=1000 acts as a hard memory ceiling: if the network_client falls
-# behind, put() will block (or we can use put_nowait + except Full) rather
-# than growing the heap unboundedly.
-telemetry_queue: queue.Queue[TelemetryLog] = queue.Queue(maxsize=1000)
-
-# A stable identifier for this endpoint instance. In production this would
-# be read from a config file written during installation.
-_AGENT_ID: str = str(uuid.uuid4())
+from typing import Callable
 
 DRIVE_UNKNOWN     = 0
 DRIVE_NO_ROOT_DIR = 1
@@ -96,9 +80,6 @@ def get_running_processes() -> list[dict[str, int | str]]:
 	The Toolhelp snapshot API is the simplest native path for process
 	enumeration. We always close the snapshot handle in a finally block so the
 	endpoint does not leak kernel handles during long-running service uptime.
-
-	Side-effect: Enqueues a TelemetryLog(event_type='process_snapshot') into
-	telemetry_queue for the network_client to drain and POST to the backend.
 	"""
 
 	if not hasattr(ctypes, "WinDLL"):
@@ -131,22 +112,6 @@ def get_running_processes() -> list[dict[str, int | str]]:
 
 	finally:
 		kernel32.CloseHandle(snapshot)
-
-	# --- Telemetry: wrap the snapshot in a log object and push to the queue ---
-	# We use put_nowait() so that a full queue raises queue.Full immediately
-	# instead of blocking the calling thread (which may be the main service loop).
-	log = TelemetryLog(
-		agent_id=_AGENT_ID,
-		event_type="process_snapshot",
-		payload={"processes": processes, "count": len(processes)},
-		timestamp=time.time(),
-	)
-	try:
-		telemetry_queue.put_nowait(log)
-	except queue.Full:
-		# Queue is at capacity (1000 items). Drop this event rather than
-		# blocking the sensor thread. The network_client should drain faster.
-		pass
 
 	return processes
 
@@ -208,8 +173,8 @@ kernel32.GlobalUnlock.restype  = wintypes.BOOL
 CF_UNICODETEXT: int = 13
 
 
-def monitor_clipboard(poll_interval: float = 1.0, stop_event=None) -> None:
-	"""Poll the clipboard for new text content and enqueue telemetry events.
+def monitor_clipboard(callback: Callable[[str], None], poll_interval: float = 1.0, stop_event=None) -> None:
+	"""Poll the clipboard for new text content and invoke the callback.
 
 	Design:
 		Instead of registering a SetClipboardViewer hook (which requires a
@@ -218,6 +183,7 @@ def monitor_clipboard(poll_interval: float = 1.0, stop_event=None) -> None:
 		clipboard content changes — no window required.
 
 	Args:
+		callback: A function to invoke with the new clipboard text.
 		poll_interval: Seconds to sleep between polls. 1 s is a good default;
 			lower values increase CPU usage but reduce detection latency.
 		stop_event: An optional threading.Event. When set(), this function exits
@@ -276,165 +242,8 @@ def monitor_clipboard(poll_interval: float = 1.0, stop_event=None) -> None:
 		if not clipboard_text:
 			continue
 
-		# --- Telemetry: push clipboard event to the shared queue ---
-		log = TelemetryLog(
-			agent_id=_AGENT_ID,
-			event_type="clipboard_capture",
-			payload={
-				"text": clipboard_text,
-				"length": len(clipboard_text),
-			},
-			timestamp=time.time(),
-		)
-		try:
-			telemetry_queue.put_nowait(log)
-		except queue.Full:
-			# Drop oldest? No — dropping newest is safer for flow control.
-			# The network_client is responsible for keeping the queue drained.
-			pass
-
-
-# ---------------------------------------------------------------------------
-# Clipboard Sensor
-# ---------------------------------------------------------------------------
-# Win32 APIs used:
-#   OpenClipboard(hWndNewOwner)  – Acquires exclusive access to the clipboard.
-#                                   We pass NULL (0) because we have no window.
-#   GetClipboardSequenceNumber() – A lightweight monotonic counter incremented
-#                                   by the OS every time clipboard content
-#                                   changes. We poll this rather than installing
-#                                   a SetClipboardViewer hook to avoid the hook
-#                                   chain complexity.
-#   IsClipboardFormatAvailable() – Checks if CF_UNICODETEXT (13) is present
-#                                   without opening the clipboard.
-#   GetClipboardData(uFormat)    – Returns a HANDLE to a global memory block
-#                                   containing the clipboard data.
-#   GlobalLock / GlobalUnlock    – Maps/unmaps the memory block so we can read
-#                                   it as a pointer.
-#   CloseClipboard()             – Releases the exclusive lock. MUST always be
-#                                   called after OpenClipboard succeeds.
-
-user32   = ctypes.WinDLL("user32",   use_last_error=True)
-
-# --- Prototype declarations for clipboard APIs ---
-# OpenClipboard: BOOL OpenClipboard(HWND hWndNewOwner)
-user32.OpenClipboard.argtypes  = [wintypes.HWND]
-user32.OpenClipboard.restype   = wintypes.BOOL
-
-# CloseClipboard: BOOL CloseClipboard(void)
-user32.CloseClipboard.argtypes = []
-user32.CloseClipboard.restype  = wintypes.BOOL
-
-# GetClipboardSequenceNumber: DWORD GetClipboardSequenceNumber(void)
-# Returns a number that increases every time clipboard content changes.
-user32.GetClipboardSequenceNumber.argtypes = []
-user32.GetClipboardSequenceNumber.restype  = wintypes.DWORD
-
-# IsClipboardFormatAvailable: BOOL IsClipboardFormatAvailable(UINT format)
-user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
-user32.IsClipboardFormatAvailable.restype  = wintypes.BOOL
-
-# GetClipboardData: HANDLE GetClipboardData(UINT uFormat)
-user32.GetClipboardData.argtypes = [wintypes.UINT]
-user32.GetClipboardData.restype  = wintypes.HANDLE
-
-# GlobalLock / GlobalUnlock live in kernel32
-# GlobalLock: LPVOID GlobalLock(HGLOBAL hMem)  – returns a raw pointer.
-kernel32.GlobalLock.argtypes   = [wintypes.HGLOBAL]
-kernel32.GlobalLock.restype    = ctypes.c_void_p
-
-# GlobalUnlock: BOOL GlobalUnlock(HGLOBAL hMem)
-kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-kernel32.GlobalUnlock.restype  = wintypes.BOOL
-
-# CF_UNICODETEXT (13): UTF-16LE text format – the standard Windows text format.
-CF_UNICODETEXT: int = 13
-
-
-def monitor_clipboard(poll_interval: float = 1.0, stop_event=None) -> None:
-	"""Poll the clipboard for new text content and enqueue telemetry events.
-
-	Design:
-		Instead of registering a SetClipboardViewer hook (which requires a
-		message loop and window handle), we compare GetClipboardSequenceNumber()
-		on each poll cycle. The OS increments this counter atomically whenever
-		clipboard content changes — no window required.
-
-	Args:
-		poll_interval: Seconds to sleep between polls. 1 s is a good default;
-			lower values increase CPU usage but reduce detection latency.
-		stop_event: An optional threading.Event. When set(), this function exits
-			cleanly. Pass None to run until the calling thread is terminated.
-	"""
-	# Seed the last-seen sequence number so we do not fire on stale content
-	# that was already on the clipboard before monitoring started.
-	last_seq: int = user32.GetClipboardSequenceNumber()
-
-	while stop_event is None or not stop_event.is_set():
-		time.sleep(poll_interval)
-
-		current_seq: int = user32.GetClipboardSequenceNumber()
-
-		# Sequence number unchanged → clipboard content has not changed.
-		if current_seq == last_seq:
-			continue
-
-		last_seq = current_seq
-
-		# Only proceed if the clipboard holds Unicode text.
-		if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
-			continue
-
-		# Acquire exclusive clipboard access. NULL owner = no associated window.
-		if not user32.OpenClipboard(None):
-			# Another process holds the clipboard; skip this cycle.
-			continue
-
-		clipboard_text: str | None = None
-		try:
-			# GetClipboardData returns a HANDLE (HGLOBAL) to a global memory
-			# block. We must NOT free this handle — it is owned by the OS.
-			h_data: int = user32.GetClipboardData(CF_UNICODETEXT)
-			if not h_data:
-				continue  # CloseClipboard fires in finally.
-
-			# GlobalLock maps the handle to a raw pointer and increments the
-			# internal lock count so the OS does not move the block.
-			ptr = kernel32.GlobalLock(h_data)
-			if not ptr:
-				continue
-
-			try:
-				# Cast the raw void* to a wchar_p so Python can decode the
-				# UTF-16LE string directly without manual byte-level parsing.
-				clipboard_text = ctypes.wstring_at(ptr)
-			finally:
-				# Always release the lock even if wstring_at raises.
-				kernel32.GlobalUnlock(h_data)
-
-		finally:
-			# CRITICAL: release clipboard access so other apps are not blocked.
-			user32.CloseClipboard()
-
-		if not clipboard_text:
-			continue
-
-		# --- Telemetry: push clipboard event to the shared queue ---
-		log = TelemetryLog(
-			agent_id=_AGENT_ID,
-			event_type="clipboard_capture",
-			payload={
-				"text": clipboard_text,
-				"length": len(clipboard_text),
-			},
-			timestamp=time.time(),
-		)
-		try:
-			telemetry_queue.put_nowait(log)
-		except queue.Full:
-			# Drop oldest? No — dropping newest is safer for flow control.
-			# The network_client is responsible for keeping the queue drained.
-			pass
+		# --- Telemetry: invoke the callback with the text ---
+		callback(clipboard_text)
 
 
 def kill_process(pid: int) -> tuple[bool, str]:
@@ -770,12 +579,12 @@ if __name__ == "__main__":
     # TEST 5: Browser History Extraction
     # Currently ACTIVE test. Extracts recent Chrome history.
     # ───────────────────────────────────────────────
-    print("\n" + "=" * 60)
-    print("TEST 5: Browser History Extraction")
-    print("=" * 60)
-    print(f"[+] Extracting Chrome history for the last 1 hour(s)...")
-    history_result = extract_browser_history(hours_back=1)
-    print("    -> Result:")
-    pprint.pprint(history_result)
-    print("\n[+] Browser history test complete.")
+    # print("\n" + "=" * 60)
+    # print("TEST 5: Browser History Extraction")
+    # print("=" * 60)
+    # print(f"[+] Extracting Chrome history for the last 1 hour(s)...")
+    # history_result = extract_browser_history(hours_back=1)
+    # print("    -> Result:")
+    # pprint.pprint(history_result)
+    # print("\n[+] Browser history test complete.")
 
