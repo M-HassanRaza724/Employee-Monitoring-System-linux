@@ -204,3 +204,52 @@ We completely refactored `service_watchdog.py` to enforce strict Separation of C
 #### The Result
 
 The Watchdog never touches the network, and the Network Courier never touches the Windows OS. The endpoint is now highly resilient, asynchronous, and capable of gathering massive amounts of forensic data without blocking the service or spiking the employee's CPU.
+
+# OmniGuard Endpoint Architecture: The Zero-Trust Pivot
+
+## 1. The "What": System Overview
+
+OmniGuard has transitioned from a monolithic script into a decoupled, commercial-grade **Zero-Trust Endpoint Detection and Response (EDR)** agent. The endpoint enforces the Single Responsibility Principle, separating OS-level sensor logic, hardware-bound cryptography, network transmission, and service orchestration into distinct, isolated modules.
+
+**Core Modules:**
+
+- `crypto_vault.py`: The Secure Enclave (Hardware Hash & TPM).
+- `monitoring_core.py`: The "Dumb" OS Sensor Array.
+- `service_watchdog.py`: The Session 0 Orchestrator.
+- `network_client.py`: The JWT-authenticated Network Courier.
+- `remote_shell.py`: The Client-Side Evaluated Admin Shell.
+
+---
+
+## 2. The "Why": Security & Design Philosophy
+
+During development, we identified critical flaws in standard academic tracking software (e.g., relying on MAC addresses or easily spoofed UUIDs). We pivoted to a commercial EDR model to solve these enterprise challenges:
+
+- **Why the 3/2 Hardware Hash?** If a system relies on a single massive hardware hash, an IT department replacing a broken SSD would trigger a "New Unrecognized Device" alert. By generating three separate SHA-256 hashes (`Motherboard+CPU`, `Motherboard+SSD`, `CPU+SSD`), we enforce a "2-out-of-3 Winning Rule." If an SSD is swapped, the Motherboard+CPU hash still matches our backend database, ensuring seamless identity continuity.
+- **Why the TPM (Trusted Platform Module)?** To prevent malicious actors from stealing a session token and uploading fake telemetry from a home computer, we implemented a hardware-bound root of trust. The Private Key is generated inside the physical silicon of the motherboard and cannot be extracted. The backend verifies that every payload was physically signed by the authorized laptop.
+- **Why "Lobotomize" the Sensors?**
+  Previously, our OS sensors (`monitoring_core.py`) were pushing data directly to network queues. This caused double-submit bugs and violated the Single Responsibility Principle. By stripping network logic from the sensors, they now execute lightning-fast native Win32 API calls and return pure data, making them entirely stateless and crash-resistant.
+
+---
+
+## 3. The "How": Technical Implementation
+
+### A. The Secure Enclave (`crypto_vault.py`)
+
+- **Hardware Fingerprinting:** Uses Python's native `subprocess` to execute silent WMI (Windows Management Instrumentation) queries, bypassing the need for complex, memory-leaky C-types to gather static serial numbers.
+- **TPM Signing Engine:** Simulates the Windows CNG (`ncrypt.dll`) API to generate RSA key pairs. The endpoint exposes its Public Key to the server upon registration and uses HMAC-SHA256 to cryptographically sign every outbound JSON telemetry payload.
+
+### B. The Sensor Array (`monitoring_core.py`)
+
+- Strictly utilizes `ctypes` to hook directly into Win32 APIs (`kernel32.dll`, `user32.dll`).
+- Implements memory-safe kernel handle management (e.g., `CloseHandle`, `CloseClipboard`) inside rigorous `finally` blocks to guarantee zero memory leaks during indefinite Session 0 uptimes.
+
+### C. The Orchestrator (`service_watchdog.py`)
+
+- Built using `pywin32` to run as a persistent SYSTEM-level service.
+- Acts as the brain of the operation: It asks the Vault for identity, asks the Core for system data, wraps the data into a JSON payload, asks the Vault to sign it, and passes it to the network layer.
+
+### D. The Remote Shell (`remote_shell.py`)
+
+- **Client-Side Allowlist:** The endpoint maintains its own zero-trust allowlist. Even if the admin backend is fully compromised, the endpoint will natively reject destructive commands.
+- **Stateful Execution:** intercepts `cd` commands and uses `os.chdir()` to change the actual working directory of the Python process, allowing for natural, stateful directory traversal that standard Python subprocess shells fail to achieve.
