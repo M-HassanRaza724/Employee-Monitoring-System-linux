@@ -13,6 +13,7 @@ import os
 import sys
 import time
 import json
+import winreg
 from typing import Callable, Optional
 
 import servicemanager
@@ -30,7 +31,6 @@ logging.basicConfig(
         logging.StreamHandler(sys.stdout)
     ]
 )
-
 
 SERVICE_NAME = "EmployeeEndpointWatchdog"
 SERVICE_DISPLAY_NAME = "Employee Endpoint Watchdog"
@@ -68,6 +68,20 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 		self.tpm = TPMController()
 		self.base_url = None   # Set by _discover_server() after resolution
 		self.last_known_hostname = None
+
+	def _load_cached_token(self) -> str | None:
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\OmniGuard") as key:
+				return winreg.QueryValueEx(key, "jwt_token")[0]
+		except Exception:
+			return None
+
+	def _save_cached_token(self, token: str) -> None:
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\OmniGuard") as key:
+				winreg.SetValueEx(key, "jwt_token", 0, winreg.REG_SZ, token)
+		except Exception as e:
+			self.logger.warning(f"Failed to cache JWT token in registry: {e}")
 
 	def SvcStop(self):
 		"""Tell the Service Control Manager that shutdown is in progress."""
@@ -173,6 +187,9 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 
 			# 0. Registration Phase
 			if self.jwt_token is None:
+				self.jwt_token = self._load_cached_token()
+
+			if self.jwt_token is None:
 				hostname = socket.gethostname()
 				ip_address = socket.gethostbyname(hostname)
 				os_version = platform.platform()
@@ -186,7 +203,9 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 					self.logger.warning("Failed to register agent. Backend might be offline. Retrying next cycle.")
 					time.sleep(5)
 					return
-				self.logger.info("Agent registered successfully. JWT Token acquired.")
+				
+				self._save_cached_token(self.jwt_token)
+				self.logger.info("Agent registered successfully. JWT Token acquired and cached.")
 
 			processes = monitoring_core.get_running_processes()
 			drives = monitoring_core.detect_current_drives()
@@ -230,11 +249,10 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 					"payload": payload,
 					"timestamp": time.time()
 				}
-				json_payload = json.dumps(event_dict)
-				signature = self.tpm.sign_payload(json_payload)
+				signature_string = json.dumps(event_dict, sort_keys=True)
+				signature = self.tpm.sign_payload(signature_string)
 				
-				# Queue the log directly to the courier
-				self.courier.enqueue_log(self.jwt_token, signature, json_payload)
+				self.courier.enqueue_log(self.jwt_token, signature, event_dict)
 
 		except Exception as exc:  # pragma: no cover - runtime safety path
 			self.logger.exception("Monitoring iteration failed: %s", exc)
