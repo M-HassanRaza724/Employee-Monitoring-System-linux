@@ -22,6 +22,7 @@ import win32service
 import win32serviceutil
 
 from crypto_vault import HardwareFingerprinter, TPMController
+from models import TelemetryLog
 
 logging.basicConfig(
     level=logging.INFO,
@@ -244,15 +245,16 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 				))
 
 			for event_type, payload in telemetry_events:
-				event_dict = {
-					"event_type": event_type,
-					"payload": payload,
-					"timestamp": time.time()
-				}
-				signature_string = json.dumps(event_dict, sort_keys=True)
+				telemetry_obj = TelemetryLog(
+					agent_id=self.jwt_token, 
+					event_type=event_type, 
+					payload=payload, 
+					timestamp=time.time()
+				)
+				signature_string = json.dumps(telemetry_obj.to_dict(), sort_keys=True)
 				signature = self.tpm.sign_payload(signature_string)
 				
-				self.courier.enqueue_log(self.jwt_token, signature, event_dict)
+				self.courier.enqueue_log(self.jwt_token, signature, telemetry_obj)
 
 		except Exception as exc:  # pragma: no cover - runtime safety path
 			self.logger.exception("Monitoring iteration failed: %s", exc)
