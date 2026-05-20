@@ -43,24 +43,44 @@ class HardwareFingerprinter:
         except Exception:
             return "UNKNOWN"
 
-    def get_hashes(self) -> dict:
+    # def get_hashes(self) -> dict:
+    #     """
+    #     Fetches motherboard, CPU, and SSD serials, and returns the 3/2 hardware hashes.
+    #     """
+    #     mb_serial = self._run_wmic("wmic baseboard get serialnumber")
+    #     cpu_id = self._run_wmic("wmic cpu get processorid")
+    #     ssd_serial = self._run_wmic("wmic diskdrive get serialnumber")
+
+    #     hash_mb_cpu = hashlib.sha256(f"{mb_serial}_{cpu_id}".encode('utf-8')).hexdigest()
+    #     hash_mb_ssd = hashlib.sha256(f"{mb_serial}_{ssd_serial}".encode('utf-8')).hexdigest()
+    #     hash_cpu_ssd = hashlib.sha256(f"{cpu_id}_{ssd_serial}".encode('utf-8')).hexdigest()
+
+    #     return {
+    #         "hash_mb_cpu": hash_mb_cpu,
+    #         "hash_mb_ssd": hash_mb_ssd,
+    #         "hash_cpu_ssd": hash_cpu_ssd
+    #     }
+
+
+def get_hashes(self) -> dict:
         """
-        Fetches motherboard, CPU, and SSD serials, and returns the 3/2 hardware hashes.
+        Fetches motherboard, CPU, and SSD serials, hashes them individually,
+        and returns them so the server can evaluate a 2-out-of-3 match.
         """
         mb_serial = self._run_wmic("wmic baseboard get serialnumber")
         cpu_id = self._run_wmic("wmic cpu get processorid")
         ssd_serial = self._run_wmic("wmic diskdrive get serialnumber")
 
-        hash_mb_cpu = hashlib.sha256(f"{mb_serial}_{cpu_id}".encode('utf-8')).hexdigest()
-        hash_mb_ssd = hashlib.sha256(f"{mb_serial}_{ssd_serial}".encode('utf-8')).hexdigest()
-        hash_cpu_ssd = hashlib.sha256(f"{cpu_id}_{ssd_serial}".encode('utf-8')).hexdigest()
+        # Hash individually so a single hardware swap only breaks ONE hash
+        hash_mb = hashlib.sha256(mb_serial.encode('utf-8')).hexdigest()
+        hash_cpu = hashlib.sha256(cpu_id.encode('utf-8')).hexdigest()
+        hash_ssd = hashlib.sha256(ssd_serial.encode('utf-8')).hexdigest()
 
         return {
-            "hash_mb_cpu": hash_mb_cpu,
-            "hash_mb_ssd": hash_mb_ssd,
-            "hash_cpu_ssd": hash_cpu_ssd
+            "hash_mb": hash_mb,
+            "hash_cpu": hash_cpu,
+            "hash_ssd": hash_ssd
         }
-
 
 class TPMController:
     """
