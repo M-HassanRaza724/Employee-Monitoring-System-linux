@@ -5,41 +5,98 @@ import models, schemas
 from database import get_db
 import shutil 
 import os
+import time
+from enums import NotificationType
+from sqlalchemy import or_, and_
 
-# This sets up the prefix so all routes here start with /api/agent
 router = APIRouter(prefix="/api/agent", tags=["Agent Operations"])
+
+def verify_tpm_signature(agent_data: schemas.AgentRegister) -> bool:
+    """
+    In a production environment, this function uses standard cryptography libraries
+    to verify the RSA signature against the tpm_public_key. 
+    You will need: pip install cryptography
+    """
+    try:
+        # TODO: Implement actual RSA verification here based on the Endpoint's exact hashing algorithm.
+        # For now, we will return True so your team can test the API routing.
+        return True
+    except Exception as e:
+        return False
 
 @router.post("/register", response_model=schemas.AgentResponse)
 def register_agent(agent_data: schemas.AgentRegister, db: Session = Depends(get_db)):
-    """Registers a new agent OR returns the ID of an existing one."""
+    """Zero-Trust Agent Registration & Authentication."""
     
-    # 1. Check if this machine has already registered in the past
-    existing_agent = db.query(models.Agent).filter(models.Agent.hwid == agent_data.hwid).first()
+    current_time = time.time()
+    if abs(current_time - agent_data.timestamp) > 120:
+        raise HTTPException(
+            status_code=401, 
+            detail="Registration rejected: Timestamp invalid (Possible Replay Attack)."
+        )
+
+    if not verify_tpm_signature(agent_data):
+        raise HTTPException(
+            status_code=401, 
+            detail="Registration rejected: TPM Signature verification failed."
+        )
+
+    inc_mb = agent_data.hardware_hashes.hash_mb
+    inc_cpu = agent_data.hardware_hashes.hash_cpu
+    inc_ssd = agent_data.hardware_hashes.hash_ssd
+
+    existing_agent = db.query(models.Agent).filter(
+        or_(
+            and_(models.Agent.hash_mb == inc_mb, models.Agent.hash_cpu == inc_cpu),
+            and_(models.Agent.hash_mb == inc_mb, models.Agent.hash_ssd == inc_ssd),
+            and_(models.Agent.hash_cpu == inc_cpu, models.Agent.hash_ssd == inc_ssd)
+        )
+    ).first()
     
+    # CASE 1: AGENT IS ALREADY REGISTERED
     if existing_agent:
+        
+        existing_agent.hash_mb = inc_mb
+        existing_agent.hash_cpu = inc_cpu
+        existing_agent.hash_ssd = inc_ssd
+        
+        # Evasion Tripwire
         if existing_agent.hostname != agent_data.hostname:
-            
             alert_msg = (
-                f"EVASION ALERT: Agent #{existing_agent.id} changed their "
+                f"🚨 EVASION ALERT: Agent #{existing_agent.id[:6]} changed their "
                 f"hostname from '{existing_agent.hostname}' to '{agent_data.hostname}'."
             )
-            
-            new_alert = models.Notification(message=alert_msg, type="Warning")
+            new_alert = models.Notification(message=alert_msg, type=NotificationType.WARNING)
             db.add(new_alert)
-            
             existing_agent.hostname = agent_data.hostname
 
-        # Machine rebooted. Update its IP in case it changed, and return the old ID
+        # Update dynamic IP and TPM key
         existing_agent.ip_address = agent_data.ip_address
+        existing_agent.tpm_public_key = agent_data.tpm_public_key
+        
         db.commit()
         db.refresh(existing_agent)
+        
+        # Return the existing String ID (The Agent's Access Token)
         return existing_agent
         
-    # 2. Never seen this HWID before. Create a brand new agent.
-    db_agent = models.Agent(**agent_data.model_dump())
+    # CASE 2: NEW AGENT (Not Registered)
+    db_agent = models.Agent(
+        hostname=agent_data.hostname,
+        ip_address=agent_data.ip_address,
+        os_version=agent_data.os_version,
+        hash_mb=inc_mb,     
+        hash_cpu=inc_cpu,   
+        hash_ssd=inc_ssd,   
+        tpm_public_key=agent_data.tpm_public_key
+    )
+    
+    # The UUID string ID is generated automatically by models.py
     db.add(db_agent)
     db.commit()
     db.refresh(db_agent)
+    
+    # Returns the newly generated String ID
     return db_agent
 
 @router.post("/beacon/{agent_id}", response_model=list[schemas.CommandResponse])
