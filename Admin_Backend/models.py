@@ -2,35 +2,43 @@ from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean,En
 from sqlalchemy.sql import func
 from database import Base
 from enums import LogEventType, CommandStatus, RemoteCommandStatus, NotificationType
+import uuid
+
 
 class Agent(Base):
     __tablename__ = "agents"
 
-    id = Column(Integer, primary_key=True, index=True)
+    # Generate a unique String ID automatically (Acts as the session token)
+    id = Column(String, primary_key=True, index=True, default=lambda: str(uuid.uuid4()))
+    
     hostname = Column(String, index=True)
-    hwid = Column(String, unique=True, index=True)
     ip_address = Column(String)
     os_version = Column(String)
-    # The beacon will update this timestamp so we know who is online
+    
+    # The 3-Part Hardware Hash Identity
+    hash_mb = Column(String, index=True, nullable=False)
+    hash_cpu = Column(String, index=True, nullable=False)
+    hash_ssd = Column(String, index=True, nullable=False)
+    
+    # Cryptographic Trust
+    tpm_public_key = Column(String, nullable=False)
+    
     last_seen = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 class Log(Base):
     __tablename__ = "logs"
-
     id = Column(Integer, primary_key=True, index=True)
-    agent_id = Column(Integer, ForeignKey("agents.id"))
-    event_type = Column(SQLEnum(LogEventType)) # e.g., "Keystroke", "Process", "USB"
-    event_data = Column(String) # The actual logged text
+    agent_id = Column(String, ForeignKey("agents.id")) 
+    event_type = Column(SQLEnum(LogEventType)) 
+    event_data = Column(String)
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
 
 class Command(Base):
     __tablename__ = "commands"
-
     id = Column(Integer, primary_key=True, index=True)
-    agent_id = Column(Integer, ForeignKey("agents.id"))
-    command_string = Column(String) # e.g., "KILL_PROCESS:notepad.exe"
-    status = Column(String, default="Pending") # Pending, Executed, Failed
-    
+    agent_id = Column(String, ForeignKey("agents.id")) 
+    command_string = Column(String)
+    status = Column(String, default="Pending")
     
 class RemoteCommand(Base):
     """
@@ -51,7 +59,7 @@ class RemoteCommand(Base):
     __tablename__ = "remote_commands"
 
     id = Column(Integer, primary_key=True, index=True)
-    agent_id = Column(Integer, ForeignKey("agents.id"), nullable=False)
+    agent_id = Column(String, ForeignKey("agents.id"), nullable=False)
     
     # ── The command itself ──
     command_string = Column(String, nullable=False)  # e.g., "dir C:\\Users"

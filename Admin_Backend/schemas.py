@@ -3,21 +3,27 @@ from typing import Optional, List
 from datetime import datetime
 from enums import LogEventType, CommandStatus, RemoteCommandStatus, NotificationType
 
-# Used when the agent first runs on a new laptop
+class HardwareHashes(BaseModel):
+    hash_mb: str
+    hash_cpu: str
+    hash_ssd: str
+
 class AgentRegister(BaseModel):
     hostname: str
     ip_address: str
     os_version: str
+    timestamp: float
+    hardware_hashes: HardwareHashes
+    tpm_public_key: str
+    signature: str
 
-# Used by the server to reply to the agent
 class AgentResponse(BaseModel):
-    id: int
+    id: str  
     hostname: str
 
     class Config:
         from_attributes = True
 
-# Used when the agent sends log data
 class LogCreate(BaseModel):
     event_type: LogEventType
     event_data: str
@@ -33,7 +39,7 @@ class LogResponse(BaseModel):
 
 # Used when the React dashboard submits a new command
 class CommandCreate(BaseModel):
-    agent_id: int
+    agent_id: str
     command_string: str
     status: CommandStatus = CommandStatus.PENDING
 
@@ -48,7 +54,7 @@ class CommandResponse(BaseModel):
         
 class RemoteCommandIssue(BaseModel):
     """Admin issues a new remote command to an agent."""
-    agent_id: int
+    agent_id: str
     command_string: str
     issued_by: str  # Admin's email or username
 
@@ -56,7 +62,7 @@ class RemoteCommandIssue(BaseModel):
 class RemoteCommandResponse(BaseModel):
     """Returned when listing pending commands or viewing history."""
     id: int
-    agent_id: int
+    agent_id: str
     command_string: str
     status: str
     output: str = ""
