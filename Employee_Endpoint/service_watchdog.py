@@ -46,7 +46,7 @@ logger = logging.getLogger("WatchdogService")
 # Import custom modules
 import monitoring_core
 import local_storage
-from network_client import EndpointCourier, resolve_admin_backend
+from network_client import EndpointCourier, resolve_admin_backend, StaleIdentityError
 from crypto_vault import HardwareFingerprinter, TPMController
 from remote_shell import RemoteShell
 
@@ -231,24 +231,22 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                     return False
                 elapsed += 1
 
-    def _run_monitoring_iteration(self) -> None:
-        """Run telemetry capture, log sync, and remote command polling."""
+    def _register_agent(self) -> bool:
+        """Initiates Zero-Trust TPM registration and saves identity config."""
+        self.logger.info("[Service] Initiating Zero-Trust TPM registration...")
+        hostname = socket.gethostname()
         try:
-            # A. Registration Handshake
-            if not self.agent_id or not self.jwt_token:
-                config = load_cached_config()
-                self.agent_id = config.get("agent_id")
-                self.jwt_token = config.get("jwt_token")
+            ip_address = socket.gethostbyname(hostname)
+        except Exception:
+            ip_address = "127.0.0.1"
+        os_version = platform.platform()
 
-            if not self.agent_id or not self.jwt_token:
-                self.logger.info("[Service] Initiating Zero-Trust TPM registration...")
-                hostname = socket.gethostname()
-                try:
-                    ip_address = socket.gethostbyname(hostname)
-                except Exception:
-                    ip_address = "127.0.0.1"
-                os_version = platform.platform()
+        while True:
+            # Check if stop event is signaled before executing another registration retry
+            if win32event.WaitForSingleObject(self.stop_event, 0) == win32event.WAIT_OBJECT_0:
+                return False
 
+            try:
                 hw_hashes = self.fingerprinter.get_hashes()
                 pub_key = self.tpm.generate_keys()
                 timestamp = time.time()
@@ -278,127 +276,171 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                     self.jwt_token = received_id
                     save_cached_config(self.agent_id, self.jwt_token)
                     self.logger.info("[Service] Registration successful. ID: %s", self.agent_id)
+                    return True
                 else:
-                    self.logger.warning("[Service] Registration failed. Backend offline? Retrying next iteration.")
+                    self.logger.warning("[Service] Registration failed. Backend offline? Retrying in 10s...")
+                    # Responsive wait
+                    elapsed = 0
+                    while elapsed < 10:
+                        if win32event.WaitForSingleObject(self.stop_event, 1000) == win32event.WAIT_OBJECT_0:
+                            return False
+                        elapsed += 1
+            except Exception as e:
+                self.logger.error("[Service] Error during registration handshake: %s. Retrying in 10s...", e)
+                # Responsive wait
+                elapsed = 0
+                while elapsed < 10:
+                    if win32event.WaitForSingleObject(self.stop_event, 1000) == win32event.WAIT_OBJECT_0:
+                        return False
+                    elapsed += 1
+
+    def _run_monitoring_iteration(self) -> None:
+        """Run telemetry capture, log sync, and remote command polling."""
+        try:
+            # A. Registration Handshake
+            if not self.agent_id or not self.jwt_token:
+                config = load_cached_config()
+                self.agent_id = config.get("agent_id")
+                self.jwt_token = config.get("jwt_token")
+
+            if not self.agent_id or not self.jwt_token:
+                if not self._register_agent():
                     return
 
-            cycle_start = time.time()
-            self.logger.info("[Service] Starting monitoring iteration pass.")
+            try:
+                cycle_start = time.time()
+                self.logger.info("[Service] Starting monitoring iteration pass.")
 
-            # B. Telemetry Gathering & WAL Queuing
-            processes = monitoring_core.get_running_processes()
-            notifier_running = any(p.get("name", "").lower() == "notifierui.exe" for p in processes)
+                # B. Telemetry Gathering & WAL Queuing
+                processes = monitoring_core.get_running_processes()
+                notifier_running = any(p.get("name", "").lower() == "notifierui.exe" for p in processes)
 
-            local_storage.enqueue_telemetry_log({
-                "event_type": "Process_Snapshot",
-                "payload": {"processes": processes},
-                "timestamp": cycle_start
-            })
-
-            if not notifier_running:
-                self.logger.warning("[Service] UI Tamper detected: notifierUI.exe is not running.")
                 local_storage.enqueue_telemetry_log({
-                    "event_type": "Flagged_Process",
-                    "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
+                    "event_type": "Process_Snapshot",
+                    "payload": {"processes": processes},
                     "timestamp": cycle_start
                 })
 
-            drives = monitoring_core.detect_current_drives()
-            peripherals = monitoring_core.detect_peripheral_drives(drives)
-            local_storage.enqueue_telemetry_log({
-                "event_type": "USB_Event",
-                "payload": {"drives": peripherals},
-                "timestamp": cycle_start
-            })
+                if not notifier_running:
+                    self.logger.warning("[Service] UI Tamper detected: notifierUI.exe is not running.")
+                    local_storage.enqueue_telemetry_log({
+                        "event_type": "Flagged_Process",
+                        "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
+                        "timestamp": cycle_start
+                    })
 
-            active_window = monitoring_core.get_active_window()
-            local_storage.enqueue_telemetry_log({
-                "event_type": "Active_Window",
-                "payload": {"active_window": active_window},
-                "timestamp": cycle_start
-            })
+                drives = monitoring_core.detect_current_drives()
+                peripherals = monitoring_core.detect_peripheral_drives(drives)
+                local_storage.enqueue_telemetry_log({
+                    "event_type": "USB_Event",
+                    "payload": {"drives": peripherals},
+                    "timestamp": cycle_start
+                })
 
-            history_data = monitoring_core.extract_browser_history(hours_back=1)
-            if history_data.get("status") == "success":
+                active_window = monitoring_core.get_active_window()
                 local_storage.enqueue_telemetry_log({
                     "event_type": "Active_Window",
-                    "payload": {"browser_history": history_data},
+                    "payload": {"active_window": active_window},
                     "timestamp": cycle_start
                 })
 
-            current_hostname = socket.gethostname()
-            if current_hostname != self.last_known_hostname:
-                local_storage.enqueue_telemetry_log({
-                    "event_type": "System_Error",
-                    "payload": {"message": f"Hostname changed from {self.last_known_hostname} to {current_hostname}"},
-                    "timestamp": cycle_start
-                })
-                self.last_known_hostname = current_hostname
+                history_data = monitoring_core.extract_browser_history(hours_back=1)
+                if history_data.get("status") == "success":
+                    local_storage.enqueue_telemetry_log({
+                        "event_type": "Active_Window",
+                        "payload": {"browser_history": history_data},
+                        "timestamp": cycle_start
+                    })
 
-            # C. Stealth Screenshots Direct Upload
-            screenshot_data = monitoring_core.capture_screenshot()
-            if screenshot_data.get("status") == "success":
-                file_path = screenshot_data.get("file_path")
-                if file_path and os.path.exists(file_path):
-                    upload_success = self.courier.upload_screenshot(self.agent_id, file_path)
-                    try:
-                        os.remove(file_path)
-                    except Exception as err:
-                        self.logger.error("[Service] Screenshot delete failed: %s", err)
+                current_hostname = socket.gethostname()
+                if current_hostname != self.last_known_hostname:
+                    local_storage.enqueue_telemetry_log({
+                        "event_type": "System_Error",
+                        "payload": {"message": f"Hostname changed from {self.last_known_hostname} to {current_hostname}"},
+                        "timestamp": cycle_start
+                    })
+                    self.last_known_hostname = current_hostname
 
-            # D. Transmit Offline Telemetry Log Queue
-            pending_logs = local_storage.fetch_pending_logs(batch_size=50)
-            if pending_logs:
-                successfully_sent = []
-                for log in pending_logs:
-                    success = self.courier.upload_log(
-                        agent_id=self.agent_id,
-                        event_type=log["event_type"],
-                        event_data=log["event_data"]
-                    )
-                    if success:
-                        successfully_sent.append(log["id"])
-                
-                if successfully_sent:
-                    local_storage.purge_transmitted_logs(successfully_sent)
-
-            # E. Beacon heartbeats and Remote Command processing
-            self.courier.send_beacon(self.agent_id)
-            commands = self.courier.get_pending_commands(self.agent_id)
-
-            if commands:
-                for cmd in commands:
-                    cmd_id = cmd.get("id")
-                    cmd_string = cmd.get("command_string", "").strip()
-
-                    # win32 process termination kill switch
-                    if cmd_string.lower().startswith("kill "):
+                # C. Stealth Screenshots Direct Upload
+                screenshot_data = monitoring_core.capture_screenshot()
+                if screenshot_data.get("status") == "success":
+                    file_path = screenshot_data.get("file_path")
+                    if file_path and os.path.exists(file_path):
+                        upload_success = self.courier.upload_screenshot(self.agent_id, file_path)
                         try:
-                            pid_to_kill = int(cmd_string.split(" ", 1)[1].strip())
-                            success, msg = monitoring_core.kill_process(pid_to_kill)
-                            
-                            result_dict = {
-                                "output": f"Win32 TerminateProcess on PID {pid_to_kill} succeeded." if success else "",
-                                "error": "" if success else f"Win32 TerminateProcess failed. Reason: {msg}",
-                                "exit_code": 0 if success else -3,
-                                "execution_time_ms": 0,
-                                "cwd": self.shell.current_directory,
-                                "blocked": False,
-                                "blocked_reason": None
-                            }
-                            self.courier.submit_command_result(cmd_id, result_dict)
+                            os.remove(file_path)
                         except Exception as err:
-                            self.courier.submit_command_result(cmd_id, {
-                                "output": "",
-                                "error": str(err),
-                                "exit_code": -3,
-                                "execution_time_ms": 0,
-                                "cwd": self.shell.current_directory,
-                                "blocked": False
-                            })
-                    else:
-                        result_dict = self.shell.execute(cmd_string)
-                        self.courier.submit_command_result(cmd_id, result_dict)
+                            self.logger.error("[Service] Screenshot delete failed: %s", err)
+
+                # D. Transmit Offline Telemetry Log Queue
+                pending_logs = local_storage.fetch_pending_logs(batch_size=50)
+                if pending_logs:
+                    successfully_sent = []
+                    for log in pending_logs:
+                        success = self.courier.upload_log(
+                            agent_id=self.agent_id,
+                            event_type=log["event_type"],
+                            event_data=log["event_data"]
+                        )
+                        if success:
+                            successfully_sent.append(log["id"])
+                    
+                    if successfully_sent:
+                        local_storage.purge_transmitted_logs(successfully_sent)
+
+                # E. Beacon heartbeats and Remote Command processing
+                self.courier.send_beacon(self.agent_id)
+                commands = self.courier.get_pending_commands(self.agent_id)
+
+                if commands:
+                    for cmd in commands:
+                        cmd_id = cmd.get("id")
+                        cmd_string = cmd.get("command_string", "").strip()
+
+                        # win32 process termination kill switch
+                        if cmd_string.lower().startswith("kill "):
+                            try:
+                                pid_to_kill = int(cmd_string.split(" ", 1)[1].strip())
+                                success, msg = monitoring_core.kill_process(pid_to_kill)
+                                
+                                result_dict = {
+                                    "output": f"Win32 TerminateProcess on PID {pid_to_kill} succeeded." if success else "",
+                                    "error": "" if success else f"Win32 TerminateProcess failed. Reason: {msg}",
+                                    "exit_code": 0 if success else -3,
+                                    "execution_time_ms": 0,
+                                    "cwd": self.shell.current_directory,
+                                    "blocked": False,
+                                    "blocked_reason": None
+                                }
+                                self.courier.submit_command_result(cmd_id, result_dict)
+                            except Exception as err:
+                                self.courier.submit_command_result(cmd_id, {
+                                    "output": "",
+                                    "error": str(err),
+                                    "exit_code": -3,
+                                    "execution_time_ms": 0,
+                                    "cwd": self.shell.current_directory,
+                                    "blocked": False
+                                })
+                        else:
+                            result_dict = self.shell.execute(cmd_string)
+                            self.courier.submit_command_result(cmd_id, result_dict)
+
+            except StaleIdentityError as exc:
+                self.logger.warning(
+                    "[Service] CRITICAL: Current agent identity is stale or untrusted by host server (HTTP 404): %s",
+                    exc
+                )
+                # Clear active runtime memory
+                self.agent_id = None
+                self.jwt_token = None
+                
+                # Safely clear the cached identity configuration key
+                save_cached_config("", "")
+                
+                self.logger.info("[Service] Starting self-re-registration subroutine...")
+                self._register_agent()
+                self.logger.info("[Service] Re-registration completed. Resuming iteration loops smoothly.")
 
         except Exception as exc:
             self.logger.exception("[Service] Critical failure in loop iteration: %s", exc)

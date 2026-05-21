@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # Sibling Imports
 import monitoring_core
 import local_storage
-from network_client import EndpointCourier, resolve_admin_backend
+from network_client import EndpointCourier, resolve_admin_backend, StaleIdentityError
 from crypto_vault import HardwareFingerprinter, TPMController
 from remote_shell import RemoteShell
 
@@ -99,6 +99,50 @@ def save_cached_config(agent_id: str, jwt_token: str) -> None:
         logger.info("[Config] Successfully saved agent registration config to fallback config.json.")
     except Exception as exc:
         logger.error("[Config] Failed to save config to fallback config.json: %s", exc)
+
+
+def register_agent(courier, fingerprinter, tpm, hostname, ip_address, os_version) -> tuple[str, str]:
+    """Negotiates a new identity via Zero-Trust TPM registration."""
+    logger.info("[*] Initiating Zero-Trust TPM registration...")
+    while True:
+        try:
+            hw_hashes = fingerprinter.get_hashes()
+            pub_key = tpm.generate_keys()
+            timestamp = time.time()
+            
+            registration_payload = {
+                "hostname": hostname,
+                "ip_address": ip_address,
+                "os_version": os_version,
+                "timestamp": timestamp,
+                "hardware_hashes": {
+                    "hash_mb": hw_hashes.get("hash_mb", "UNKNOWN"),
+                    "hash_cpu": hw_hashes.get("hash_cpu", "UNKNOWN"),
+                    "hash_ssd": hw_hashes.get("hash_ssd", "UNKNOWN")
+                },
+                "tpm_public_key": pub_key
+            }
+            
+            # Cryptographically sign the registration payload using TPM controller
+            serialized_payload = json.dumps(registration_payload, sort_keys=True)
+            signature = tpm.sign_payload(serialized_payload)
+            registration_payload["signature"] = signature
+
+            logger.info("[*] Sending signed registration payload to backend...")
+            received_id = courier.register_agent(registration_payload)
+
+            if received_id:
+                agent_id = received_id
+                jwt_token = received_id # Standardized to identical string token
+                save_cached_config(agent_id, jwt_token)
+                logger.info("[+] SUCCESS! Registered with Agent ID: %s", agent_id)
+                return agent_id, jwt_token
+            else:
+                logger.warning("[-] Registration failed (Courier failed or server rejected). Retrying in 10s...")
+                time.sleep(10)
+        except Exception as e:
+            logger.error("[-] Error during registration handshake: %s. Retrying in 10s...", e)
+            time.sleep(10)
 
 
 # ── Callbacks & Utilities ─────────────────────────────────────────────────────
@@ -177,45 +221,9 @@ def main():
     last_known_hostname = hostname
 
     if not agent_id or not jwt_token:
-        logger.info("[*] No cached credentials found. Initiating Zero-Trust TPM registration...")
-        while not agent_id:
-            try:
-                hw_hashes = fingerprinter.get_hashes()
-                pub_key = tpm.generate_keys()
-                timestamp = time.time()
-                
-                registration_payload = {
-                    "hostname": hostname,
-                    "ip_address": ip_address,
-                    "os_version": os_version,
-                    "timestamp": timestamp,
-                    "hardware_hashes": {
-                        "hash_mb": hw_hashes.get("hash_mb", "UNKNOWN"),
-                        "hash_cpu": hw_hashes.get("hash_cpu", "UNKNOWN"),
-                        "hash_ssd": hw_hashes.get("hash_ssd", "UNKNOWN")
-                    },
-                    "tpm_public_key": pub_key
-                }
-                
-                # Cryptographically sign the registration payload using TPM controller
-                serialized_payload = json.dumps(registration_payload, sort_keys=True)
-                signature = tpm.sign_payload(serialized_payload)
-                registration_payload["signature"] = signature
-
-                logger.info("[*] Sending signed registration payload to backend...")
-                received_id = courier.register_agent(registration_payload)
-
-                if received_id:
-                    agent_id = received_id
-                    jwt_token = received_id # Standardized to identical string token
-                    save_cached_config(agent_id, jwt_token)
-                    logger.info("[+] SUCCESS! Registered with Agent ID: %s", agent_id)
-                else:
-                    logger.warning("[-] Registration failed (Courier failed or server rejected). Retrying in 10s...")
-                    time.sleep(10)
-            except Exception as e:
-                logger.error("[-] Error during registration handshake: %s. Retrying in 10s...", e)
-                time.sleep(10)
+        agent_id, jwt_token = register_agent(
+            courier, fingerprinter, tpm, hostname, ip_address, os_version
+        )
     else:
         logger.info("[+] Resumed session using cached credentials. Agent ID: %s", agent_id)
 
@@ -223,158 +231,178 @@ def main():
     logger.info("[*] Entering main loop execution cycle...\n")
     try:
         while True:
-            cycle_start = time.time()
-            logger.info("--- Starting Telemetry Collection Cycle ---")
+            try:
+                cycle_start = time.time()
+                logger.info("--- Starting Telemetry Collection Cycle ---")
 
-            # --- A. TELEMETRY GATHERING & OFFLINE QUEUING ---
-            
-            # 1. Process Enumeration & UI Tamper detection
-            processes = monitoring_core.get_running_processes()
-            notifier_running = any(p.get("name", "").lower() == "notifierui.exe" for p in processes)
-            
-            local_storage.enqueue_telemetry_log({
-                "event_type": "Process_Snapshot",
-                "payload": {"processes": processes},
-                "timestamp": cycle_start
-            })
-
-            if not notifier_running:
-                logger.warning("[!] Alert: notifierUI.exe is NOT running! Enqueuing UI Tamper alert.")
+                # --- A. TELEMETRY GATHERING & OFFLINE QUEUING ---
+                
+                # 1. Process Enumeration & UI Tamper detection
+                processes = monitoring_core.get_running_processes()
+                notifier_running = any(p.get("name", "").lower() == "notifierui.exe" for p in processes)
+                
                 local_storage.enqueue_telemetry_log({
-                    "event_type": "Flagged_Process",
-                    "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
+                    "event_type": "Process_Snapshot",
+                    "payload": {"processes": processes},
                     "timestamp": cycle_start
                 })
 
-            # 2. USB/Peripheral Drive detection
-            drives = monitoring_core.detect_current_drives()
-            peripherals = monitoring_core.detect_peripheral_drives(drives)
-            local_storage.enqueue_telemetry_log({
-                "event_type": "USB_Event",
-                "payload": {"drives": peripherals},
-                "timestamp": cycle_start
-            })
+                if not notifier_running:
+                    logger.warning("[!] Alert: notifierUI.exe is NOT running! Enqueuing UI Tamper alert.")
+                    local_storage.enqueue_telemetry_log({
+                        "event_type": "Flagged_Process",
+                        "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
+                        "timestamp": cycle_start
+                    })
 
-            # 3. Active Window Focus tracking
-            active_window = monitoring_core.get_active_window()
-            local_storage.enqueue_telemetry_log({
-                "event_type": "Active_Window",
-                "payload": {"active_window": active_window},
-                "timestamp": cycle_start
-            })
+                # 2. USB/Peripheral Drive detection
+                drives = monitoring_core.detect_current_drives()
+                peripherals = monitoring_core.detect_peripheral_drives(drives)
+                local_storage.enqueue_telemetry_log({
+                    "event_type": "USB_Event",
+                    "payload": {"drives": peripherals},
+                    "timestamp": cycle_start
+                })
 
-            # 4. Chrome Browser History extraction
-            history_data = monitoring_core.extract_browser_history(hours_back=1)
-            if history_data.get("status") == "success":
+                # 3. Active Window Focus tracking
+                active_window = monitoring_core.get_active_window()
                 local_storage.enqueue_telemetry_log({
                     "event_type": "Active_Window",
-                    "payload": {"browser_history": history_data},
+                    "payload": {"active_window": active_window},
                     "timestamp": cycle_start
                 })
 
-            # 5. Host Drift Alert detection
-            current_hostname = socket.gethostname()
-            if current_hostname != last_known_hostname:
-                logger.warning("[!] Alert: Hostname changed from %s to %s!", last_known_hostname, current_hostname)
-                local_storage.enqueue_telemetry_log({
-                    "event_type": "System_Error",
-                    "payload": {"message": f"Hostname changed from {last_known_hostname} to {current_hostname}"},
-                    "timestamp": cycle_start
-                })
-                last_known_hostname = current_hostname
+                # 4. Chrome Browser History extraction
+                history_data = monitoring_core.extract_browser_history(hours_back=1)
+                if history_data.get("status") == "success":
+                    local_storage.enqueue_telemetry_log({
+                        "event_type": "Active_Window",
+                        "payload": {"browser_history": history_data},
+                        "timestamp": cycle_start
+                    })
 
-            # --- B. STEALTH SCREENSHOT CAPTURE (Direct OpSec Upload) ---
-            screenshot_data = monitoring_core.capture_screenshot()
-            if screenshot_data.get("status") == "success":
-                file_path = screenshot_data.get("file_path")
-                if file_path and os.path.exists(file_path):
-                    logger.info("[*] Uploading captured stealth screenshot: %s", file_path)
-                    upload_success = courier.upload_screenshot(agent_id, file_path)
-                    try:
-                        os.remove(file_path)
-                        logger.info("[+] OpSec: Purged local screenshot file: %s", file_path)
-                    except Exception as err:
-                        logger.error("[!] Failed to delete local screenshot file: %s", err)
-            else:
-                logger.error("[!] Screenshot capture failed: %s", screenshot_data.get("error_message"))
+                # 5. Host Drift Alert detection
+                current_hostname = socket.gethostname()
+                if current_hostname != last_known_hostname:
+                    logger.warning("[!] Alert: Hostname changed from %s to %s!", last_known_hostname, current_hostname)
+                    local_storage.enqueue_telemetry_log({
+                        "event_type": "System_Error",
+                        "payload": {"message": f"Hostname changed from {last_known_hostname} to {current_hostname}"},
+                        "timestamp": cycle_start
+                    })
+                    last_known_hostname = current_hostname
 
-            # --- C. OFFLINE QUEUE TRANSMISSION ---
-            pending_logs = local_storage.fetch_pending_logs(batch_size=50)
-            if pending_logs:
-                logger.info("[*] Syncing %d pending offline logs with server...", len(pending_logs))
-                successfully_sent_ids = []
-                
-                for log in pending_logs:
-                    # Upload synchronous logs dumb payload
-                    success = courier.upload_log(
-                        agent_id=agent_id,
-                        event_type=log["event_type"],
-                        event_data=log["event_data"]
-                    )
-                    if success:
-                        successfully_sent_ids.append(log["id"])
-                
-                # Standardized Transactional Purge ONLY on direct Courier delivery verification
-                if successfully_sent_ids:
-                    local_storage.purge_transmitted_logs(successfully_sent_ids)
-                    logger.info("[+] Safely purged %d synced logs from offline db.", len(successfully_sent_ids))
-            else:
-                logger.info("[*] Offline database log queue is empty.")
-
-            # --- D. BEACON POLLING & REMOTE COMMAND EXECUTION ---
-            logger.info("[*] Polling beacon for remote command execution...")
-            
-            # Send beacon heartbeat to backend
-            courier.send_beacon(agent_id)
-            
-            # Get pending control command strings
-            commands = courier.get_pending_commands(agent_id)
-            
-            if commands:
-                logger.warning("[!] Received %d command(s) from C2 console server!", len(commands))
-                for cmd in commands:
-                    cmd_id = cmd.get("id")
-                    cmd_string = cmd.get("command_string", "").strip()
-                    logger.warning("[*] Executing remote command [%d]: '%s'", cmd_id, cmd_string)
-
-                    # 1. Engage process management forceful kill switch
-                    if cmd_string.lower().startswith("kill "):
+                # --- B. STEALTH SCREENSHOT CAPTURE (Direct OpSec Upload) ---
+                screenshot_data = monitoring_core.capture_screenshot()
+                if screenshot_data.get("status") == "success":
+                    file_path = screenshot_data.get("file_path")
+                    if file_path and os.path.exists(file_path):
+                        logger.info("[*] Uploading captured stealth screenshot: %s", file_path)
+                        upload_success = courier.upload_screenshot(agent_id, file_path)
                         try:
-                            pid_to_kill = int(cmd_string.split(" ", 1)[1].strip())
-                            logger.warning("[!] Invoking Win32 TerminateProcess API on PID %d...", pid_to_kill)
-                            success, msg = monitoring_core.kill_process(pid_to_kill)
-                            
-                            # Standardize outcomes into RemoteCommandResult structure
-                            result_dict = {
-                                "output": f"Win32 TerminateProcess on PID {pid_to_kill} succeeded." if success else "",
-                                "error": "" if success else f"Win32 TerminateProcess failed. Reason: {msg}",
-                                "exit_code": 0 if success else -3,
-                                "execution_time_ms": 0,
-                                "cwd": shell.current_directory,
-                                "blocked": False,
-                                "blocked_reason": None
-                            }
-                            courier.submit_command_result(cmd_id, result_dict)
-                            logger.info("[+] Submitted command result: success=%s", success)
-                        except (ValueError, IndexError) as err:
-                            error_msg = f"Failed to parse PID from kill command: {err}"
-                            logger.error("[-] %s", error_msg)
-                            courier.submit_command_result(cmd_id, {
-                                "output": "",
-                                "error": error_msg,
-                                "exit_code": -3,
-                                "execution_time_ms": 0,
-                                "cwd": shell.current_directory,
-                                "blocked": False
-                            })
+                            os.remove(file_path)
+                            logger.info("[+] OpSec: Purged local screenshot file: %s", file_path)
+                        except Exception as err:
+                            logger.error("[!] Failed to delete local screenshot file: %s", err)
+                else:
+                    logger.error("[!] Screenshot capture failed: %s", screenshot_data.get("error_message"))
+
+                # --- C. OFFLINE QUEUE TRANSMISSION ---
+                pending_logs = local_storage.fetch_pending_logs(batch_size=50)
+                if pending_logs:
+                    logger.info("[*] Syncing %d pending offline logs with server...", len(pending_logs))
+                    successfully_sent_ids = []
                     
-                    # 2. Delegate to Secure Allowlisted Remote Shell
+                    for log in pending_logs:
+                        # Upload synchronous logs dumb payload
+                        success = courier.upload_log(
+                            agent_id=agent_id,
+                            event_type=log["event_type"],
+                            event_data=log["event_data"]
+                        )
+                        if success:
+                            successfully_sent_ids.append(log["id"])
+                    
+                    # Standardized Transactional Purge ONLY on direct Courier delivery verification
+                    if successfully_sent_ids:
+                        local_storage.purge_transmitted_logs(successfully_sent_ids)
+                        logger.info("[+] Safely purged %d synced logs from offline db.", len(successfully_sent_ids))
                     else:
-                        result_dict = shell.execute(cmd_string)
-                        courier.submit_command_result(cmd_id, result_dict)
-                        logger.info("[+] Executed shell command and submitted result.")
-            else:
-                logger.info("[*] Beacon completed: no pending commands.")
+                        logger.info("[*] Offline database log queue is empty.")
+
+                # --- D. BEACON POLLING & REMOTE COMMAND EXECUTION ---
+                logger.info("[*] Polling beacon for remote command execution...")
+                
+                # Send beacon heartbeat to backend
+                courier.send_beacon(agent_id)
+                
+                # Get pending control command strings
+                commands = courier.get_pending_commands(agent_id)
+                
+                if commands:
+                    logger.warning("[!] Received %d command(s) from C2 console server!", len(commands))
+                    for cmd in commands:
+                        cmd_id = cmd.get("id")
+                        cmd_string = cmd.get("command_string", "").strip()
+                        logger.warning("[*] Executing remote command [%d]: '%s'", cmd_id, cmd_string)
+
+                        # 1. Engage process management forceful kill switch
+                        if cmd_string.lower().startswith("kill "):
+                            try:
+                                pid_to_kill = int(cmd_string.split(" ", 1)[1].strip())
+                                logger.warning("[!] Invoking Win32 TerminateProcess API on PID %d...", pid_to_kill)
+                                success, msg = monitoring_core.kill_process(pid_to_kill)
+                                
+                                # Standardize outcomes into RemoteCommandResult structure
+                                result_dict = {
+                                    "output": f"Win32 TerminateProcess on PID {pid_to_kill} succeeded." if success else "",
+                                    "error": "" if success else f"Win32 TerminateProcess failed. Reason: {msg}",
+                                    "exit_code": 0 if success else -3,
+                                    "execution_time_ms": 0,
+                                    "cwd": shell.current_directory,
+                                    "blocked": False,
+                                    "blocked_reason": None
+                                }
+                                courier.submit_command_result(cmd_id, result_dict)
+                                logger.info("[+] Submitted command result: success=%s", success)
+                            except (ValueError, IndexError) as err:
+                                error_msg = f"Failed to parse PID from kill command: {err}"
+                                logger.error("[-] %s", error_msg)
+                                courier.submit_command_result(cmd_id, {
+                                    "output": "",
+                                    "error": error_msg,
+                                    "exit_code": -3,
+                                    "execution_time_ms": 0,
+                                    "cwd": shell.current_directory,
+                                    "blocked": False
+                                })
+                        
+                        # 2. Delegate to Secure Allowlisted Remote Shell
+                        else:
+                            result_dict = shell.execute(cmd_string)
+                            courier.submit_command_result(cmd_id, result_dict)
+                            logger.info("[+] Executed shell command and submitted result.")
+                else:
+                    logger.info("[*] Beacon completed: no pending commands.")
+
+            except StaleIdentityError as exc:
+                logger.warning(
+                    "[!] CRITICAL: Current agent identity is stale or untrusted by host server (HTTP 404): %s",
+                    exc
+                )
+                # Clear active runtime memory
+                agent_id = None
+                jwt_token = None
+                
+                # Safely clear the cached identity configuration key
+                save_cached_config("", "")
+                
+                logger.info("[*] Starting self-re-registration subroutine...")
+                agent_id, jwt_token = register_agent(
+                    courier, fingerprinter, tpm, hostname, ip_address, os_version
+                )
+                logger.info("[+] Re-registration completed. Resuming telemetry collection loops smoothly.")
+                continue
 
             # Calculate and execute mathematically randomized sleep time
             sleep_sec = get_jittered_sleep(JITTER_INTERVAL_SECONDS, JITTER_FACTOR)

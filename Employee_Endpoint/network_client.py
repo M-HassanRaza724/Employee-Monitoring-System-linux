@@ -17,6 +17,11 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+
+class StaleIdentityError(Exception):
+    """Custom exception raised when the backend rejects the agent identity with an HTTP 404."""
+    pass
+
 _CONFIG_PATH: str = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "config.ini"
 )
@@ -236,6 +241,8 @@ class EndpointCourier:
         try:
             response = requests.post(url, json=payload, timeout=10)
             logger.info("[Courier] Upload Log Response Status: %d", response.status_code)
+            if response.status_code == 404:
+                raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
             return response.status_code in (200, 201)
         except requests.exceptions.RequestException as exc:
             logger.error("[Courier] upload_log failed: %s", exc)
@@ -251,6 +258,8 @@ class EndpointCourier:
                 files = {"file": (filename, fh, "image/jpeg")}
                 response = requests.post(url, files=files, timeout=20)
             logger.info("[Courier] Screenshot Upload Response Status: %d", response.status_code)
+            if response.status_code == 404:
+                raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
             return response.status_code in (200, 201)
         except requests.exceptions.RequestException as exc:
             logger.error("[Courier] upload_screenshot failed: %s", exc)
@@ -264,6 +273,8 @@ class EndpointCourier:
         try:
             response = requests.get(url, params=params, timeout=10)
             logger.info("[Courier] Poll Commands Response Status: %d", response.status_code)
+            if response.status_code == 404:
+                raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
             response.raise_for_status()
             return response.json()
         except requests.exceptions.RequestException as exc:
@@ -277,6 +288,8 @@ class EndpointCourier:
         try:
             response = requests.patch(url, json=result, timeout=10)
             logger.info("[Courier] Submit Result Response Status: %d", response.status_code)
+            if response.status_code == 404:
+                raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
             return response.status_code in (200, 201)
         except requests.exceptions.RequestException as exc:
             logger.error("[Courier] submit_command_result failed: %s", exc)
@@ -289,6 +302,8 @@ class EndpointCourier:
         try:
             response = requests.post(url, timeout=10)
             logger.info("[Courier] Heartbeat Response Status: %d", response.status_code)
+            if response.status_code == 404:
+                raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
             response.raise_for_status()
             return response.json()
         except requests.exceptions.RequestException as exc:

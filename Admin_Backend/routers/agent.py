@@ -147,6 +147,14 @@ def agent_beacon(agent_id: str, db: Session = Depends(get_db)):
 @router.post("/upload/logs/{agent_id}")
 def upload_logs(agent_id: str, log_data: schemas.LogCreate, db: Session = Depends(get_db)):
     """Agent dumps keystrokes, process lists, or USB events here."""
+    # 1. Verify the agent actually exists in the database
+    agent = db.query(models.Agent).filter(models.Agent.id == agent_id).first()
+    if not agent:
+        raise HTTPException(
+            status_code=404, 
+            detail="Agent identity unverified. Registration required."
+        )
+        
     db_log = models.Log(agent_id=agent_id, **log_data.model_dump())
     db.add(db_log)
     db.commit()
