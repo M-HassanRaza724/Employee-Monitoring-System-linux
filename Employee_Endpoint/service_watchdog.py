@@ -1,291 +1,434 @@
-"""Windows Service watchdog for the endpoint engine.
+"""Windows Service watchdog for the employee endpoint engine.
 
-This module is the Session 0 service host for the endpoint. It does not hold
-sensor logic itself; instead, it loads the monitoring core from the sibling
-module and supervises it inside a stable Windows Service control loop.
+This module is the Session 0 service host for the endpoint. It registers as a 
+persistent SYSTEM-level Windows Service using pywin32, running the exact same 
+synchronized state machine, offline local WAL storage queue, TPM registration, 
+and mathematical jittered execution as console_runner.py.
 """
 
 from __future__ import annotations
 
-import importlib
-import logging
 import os
 import sys
 import time
 import json
+import random
+import socket
+import logging
+import platform
 import winreg
-from typing import Callable, Optional
+import threading
+from typing import Optional
 
 import servicemanager
 import win32event
 import win32service
 import win32serviceutil
 
-from crypto_vault import HardwareFingerprinter, TPMController
-from models import TelemetryLog
+# Ensure parent/sibling path resolution inside Windows Service Session 0 context
+def _ensure_module_path() -> None:
+    module_dir = os.path.dirname(os.path.abspath(__file__))
+    if module_dir not in sys.path:
+        sys.path.insert(0, module_dir)
 
+_ensure_module_path()
+
+# Setup File & Event Logging for SYSTEM context
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s',
+    format='%(asctime)s - %(levelname)s - [%(name)s] - %(message)s',
     handlers=[
-        logging.FileHandler("endpoint.log"),
-        logging.StreamHandler(sys.stdout)
+        logging.FileHandler(r"C:\ProgramData\EnterpriseMonitorAgent\endpoint_service.log", encoding="utf-8"),
     ]
 )
+logger = logging.getLogger("WatchdogService")
+
+# Import custom modules
+import monitoring_core
+import local_storage
+from network_client import EndpointCourier, resolve_admin_backend
+from crypto_vault import HardwareFingerprinter, TPMController
+from remote_shell import RemoteShell
 
 SERVICE_NAME = "EmployeeEndpointWatchdog"
 SERVICE_DISPLAY_NAME = "Employee Endpoint Watchdog"
 SERVICE_DESCRIPTION = (
-	"Starts and supervises the endpoint monitoring core as a Windows service."
+    "Starts and supervises the endpoint monitoring core as an authorized Windows service."
 )
 
-def _ensure_module_path() -> None:
-	"""Add the endpoint folder to sys.path when running as a service.
+CONFIG_DIR = r"C:\ProgramData\EnterpriseMonitorAgent"
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 
-	Windows services often start with a system working directory, not the folder
-	that contains this script. Adding the script directory explicitly keeps the
-	sibling monitoring_core import reliable in both service and console modes.
-	"""
+# Mathematical Jitter Configuration
+JITTER_INTERVAL_SECONDS = 10.0
+JITTER_FACTOR = 0.20
 
-	module_dir = os.path.dirname(os.path.abspath(__file__))
-	if module_dir not in sys.path:
-		sys.path.insert(0, module_dir)
 
+# ── Configuration Management ──────────────────────────────────────────────────
+
+def load_cached_config() -> dict:
+    """Loads configuration (agent_id, jwt_token) from HKLM or fallback config.json file."""
+    config = {"agent_id": None, "jwt_token": None}
+    
+    # 1. Try reading from HKLM (preferred machine-wide location for SYSTEM services)
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\EnterpriseMonitorAgent") as key:
+            config["agent_id"] = winreg.QueryValueEx(key, "AgentID")[0]
+            config["jwt_token"] = winreg.QueryValueEx(key, "jwt_token")[0]
+            logger.info("[Config] Successfully read agent registration from HKLM.")
+            return config
+    except Exception as exc:
+        logger.debug("[Config] HKLM read skipped: %s. Trying fallback file.", exc)
+        
+    # 2. Try reading from config.json fallback
+    try:
+        if os.path.exists(CONFIG_FILE):
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                config["agent_id"] = data.get("agent_id")
+                config["jwt_token"] = data.get("jwt_token")
+                logger.info("[Config] Successfully read agent registration from fallback config.json.")
+                return config
+    except Exception as exc:
+        logger.warning("[Config] Fallback config file read failed: %s", exc)
+        
+    return config
+
+
+def save_cached_config(agent_id: str, jwt_token: str) -> None:
+    """Saves configuration (agent_id, jwt_token) to HKLM and fallback config.json file."""
+    # 1. Try writing to HKLM
+    try:
+        with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\EnterpriseMonitorAgent", 0, winreg.KEY_WRITE) as key:
+            winreg.SetValueEx(key, "AgentID", 0, winreg.REG_SZ, agent_id)
+            winreg.SetValueEx(key, "jwt_token", 0, winreg.REG_SZ, jwt_token)
+            logger.info("[Config] Successfully saved agent registration config to HKLM.")
+    except Exception as exc:
+        logger.warning("[Config] Failed to save config to HKLM: %s", exc)
+
+    # 2. Save to fallback config.json
+    try:
+        if not os.path.exists(CONFIG_DIR):
+            os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump({"agent_id": agent_id, "jwt_token": jwt_token}, f, indent=4)
+        logger.info("[Config] Successfully saved agent registration config to fallback config.json.")
+    except Exception as exc:
+        logger.error("[Config] Failed to save config to fallback config.json: %s", exc)
+
+
+def get_jittered_sleep(interval: float = JITTER_INTERVAL_SECONDS, jitter: float = JITTER_FACTOR) -> float:
+    """Calculates mathematically randomized sleep interval with jitter."""
+    adjustment = interval * random.uniform(0, jitter)
+    if random.choice([True, False]):
+        return interval + adjustment
+    else:
+        return interval - adjustment
+
+
+# ── The Service Orchestrator Class ────────────────────────────────────────────
 
 class EndpointWatchdogService(win32serviceutil.ServiceFramework):
-	"""Windows service wrapper for the endpoint monitoring loop."""
+    """Windows service wrapper for the endpoint monitoring loop."""
 
-	_svc_name_ = SERVICE_NAME
-	_svc_display_name_ = SERVICE_DISPLAY_NAME
-	_svc_description_ = SERVICE_DESCRIPTION
+    _svc_name_ = SERVICE_NAME
+    _svc_display_name_ = SERVICE_DISPLAY_NAME
+    _svc_description_ = SERVICE_DESCRIPTION
 
-	def __init__(self, args):
-		super().__init__(args)
-		self.stop_event = win32event.CreateEvent(None, 0, 0, None)
-		self.logger = logging.getLogger(SERVICE_NAME)
-		self.courier = None
-		self.jwt_token = None
-		self.fingerprinter = HardwareFingerprinter()
-		self.tpm = TPMController()
-		self.base_url = None   # Set by _discover_server() after resolution
-		self.last_known_hostname = None
+    def __init__(self, args):
+        super().__init__(args)
+        self.stop_event = win32event.CreateEvent(None, 0, 0, None)
+        self.logger = logger
+        self.courier = None
+        self.agent_id = None
+        self.jwt_token = None
+        self.fingerprinter = HardwareFingerprinter()
+        self.tpm = TPMController()
+        self.shell = RemoteShell()
+        self.base_url = None
+        self.last_known_hostname = socket.gethostname()
+        self.clipboard_stop_event = threading.Event()
+        self.clipboard_thread = None
 
-	def _load_cached_token(self) -> str | None:
-		try:
-			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\OmniGuard") as key:
-				return winreg.QueryValueEx(key, "jwt_token")[0]
-		except Exception:
-			return None
+    def SvcStop(self):
+        """Shutdown invoked by Service Control Manager."""
+        self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+        servicemanager.LogInfoMsg("Stop request received by watchdog service. Signaling events...")
+        
+        # Signal stop events for both loop and clipboard monitor
+        win32event.SetEvent(self.stop_event)
+        self.clipboard_stop_event.set()
+        
+        if self.clipboard_thread and self.clipboard_thread.is_alive():
+            self.clipboard_thread.join(timeout=2.0)
+            
+        self.logger.info("[Service] Watchdog service stopped successfully.")
 
-	def _save_cached_token(self, token: str) -> None:
-		try:
-			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\OmniGuard") as key:
-				winreg.SetValueEx(key, "jwt_token", 0, winreg.REG_SZ, token)
-		except Exception as e:
-			self.logger.warning(f"Failed to cache JWT token in registry: {e}")
+    def SvcDoRun(self):
+        """Service loop entry point."""
+        servicemanager.LogInfoMsg("Watchdog service starting.")
+        self.logger.info("[Service] SvcDoRun started.")
 
-	def SvcStop(self):
-		"""Tell the Service Control Manager that shutdown is in progress."""
+        # --- Step 1: Initialize local thread-safe WAL database queue ---
+        local_storage.initialize_local_db()
 
-		self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
-		servicemanager.LogInfoMsg("Stop request received by watchdog service.")
-		win32event.SetEvent(self.stop_event)
+        # --- Step 2: Spin up the Clipboard Monitor Thread ---
+        # Runs inside Session 0 context, polling sequences safely
+        def clipboard_callback(text: str) -> None:
+            self.logger.warning("[CLIPBOARD INTERCEPT] Captured text: '%s'", text[:50] + ("..." if len(text) > 50 else ""))
+            local_storage.enqueue_telemetry_log({
+                "event_type": "Clipboard",
+                "payload": {"clipboard_text": text},
+                "timestamp": time.time()
+            })
 
-	def SvcDoRun(self):
-		"""Service entry point called by pywin32.
+        self.clipboard_thread = threading.Thread(
+            target=monitoring_core.monitor_clipboard,
+            args=(clipboard_callback, 1.0, self.clipboard_stop_event),
+            name="ServiceClipboardMonitor",
+            daemon=True
+        )
+        self.clipboard_thread.start()
+        self.logger.info("[Service] Clipboard background monitor started thread.")
 
-		Phase 1: Discover the admin backend (retry every 60s on failure).
-		Phase 2: Enter the main monitoring loop once a verified URL is in hand.
-		"""
-		servicemanager.LogInfoMsg("Watchdog service starting.")
-		self.logger.info("Service loop started.")
+        # --- Step 3: Server Discovery ---
+        # Blocks here until server resolves or service is stopped
+        if not self._discover_server():
+            self.logger.info("[Service] Stopped during discovery phase.")
+            return
 
-		# ── Phase 1: Server Discovery ──────────────────────────────────
-		# Block here until we have a verified backend URL or the service
-		# is stopped by the SCM.  All timeouts inside the resolver are
-		# bounded so we always return to check the stop event.
-		if not self._discover_server():
-			# _discover_server returns False only when the stop event fires.
-			self.logger.info("Service stopped during discovery phase.")
-			return
+        # Initialize dumb courier with resolved URL
+        self.courier = EndpointCourier(self.base_url)
 
-		# ── Phase 2: Monitoring Loop ─────────────────────────────────
-		self.main()
+        # --- Step 4: The Main Service Loop ---
+        self.main()
 
-	def _discover_server(self) -> bool:
-		"""Persistent server discovery loop with 60-second retry.
+    def _discover_server(self) -> bool:
+        """Cascade server discovery loop. Returns True if resolved, False if stopped."""
+        _RETRY_INTERVAL = 30
+        
+        while True:
+            # Check if stop event is signaled
+            if win32event.WaitForSingleObject(self.stop_event, 0) == win32event.WAIT_OBJECT_0:
+                return False
 
-		Calls network_client.resolve_admin_backend() which runs the three-stage
-		cascade (config.ini → DNS → UDP).  If all stages fail, we log a
-		'Discovery Failed' message and wait 60 seconds before retrying.
+            self.logger.info("[Service] Running multi-stage server discovery...")
+            resolved_url = resolve_admin_backend()
 
-		The wait is broken into 1-second increments so the service can
-		respond to SCM stop requests without the full 60-second delay.
+            if resolved_url:
+				# Store URL and complete successfully
+                self.base_url = resolved_url
+                self.logger.info("[Service] Server discovered successfully: %s", resolved_url)
+                servicemanager.LogInfoMsg(f"Admin backend resolved at {resolved_url}.")
+                return True
 
-		Returns:
-			True  — a verified base URL was obtained.
-			False — the stop event was signalled before resolution succeeded.
-		"""
-		_ensure_module_path()
-		import network_client
+            self.logger.warning("[Service] Server discovery failed. Retrying in %ds...", _RETRY_INTERVAL)
+            
+            # Sleep in short increments to allow rapid SvcStop response
+            elapsed = 0
+            while elapsed < _RETRY_INTERVAL:
+                if win32event.WaitForSingleObject(self.stop_event, 1000) == win32event.WAIT_OBJECT_0:
+                    return False
+                elapsed += 1
 
-		_DISCOVERY_RETRY_SECONDS = 60
+    def _run_monitoring_iteration(self) -> None:
+        """Run telemetry capture, log sync, and remote command polling."""
+        try:
+            # A. Registration Handshake
+            if not self.agent_id or not self.jwt_token:
+                config = load_cached_config()
+                self.agent_id = config.get("agent_id")
+                self.jwt_token = config.get("jwt_token")
 
-		while True:
-			# Check if the service was asked to stop.
-			wait_result = win32event.WaitForSingleObject(self.stop_event, 0)
-			if wait_result == win32event.WAIT_OBJECT_0:
-				return False
+            if not self.agent_id or not self.jwt_token:
+                self.logger.info("[Service] Initiating Zero-Trust TPM registration...")
+                hostname = socket.gethostname()
+                try:
+                    ip_address = socket.gethostbyname(hostname)
+                except Exception:
+                    ip_address = "127.0.0.1"
+                os_version = platform.platform()
 
-			self.logger.info("[Watchdog] Running multi-stage server discovery…")
-			resolved_url = network_client.resolve_admin_backend()
+                hw_hashes = self.fingerprinter.get_hashes()
+                pub_key = self.tpm.generate_keys()
+                timestamp = time.time()
 
-			if resolved_url:
-				self.base_url = resolved_url
-				self.logger.info(
-					"[Watchdog] Server discovered: %s", resolved_url
-				)
-				servicemanager.LogInfoMsg(
-					f"Admin backend resolved at {resolved_url}."
-				)
-				return True
+                registration_payload = {
+                    "hostname": hostname,
+                    "ip_address": ip_address,
+                    "os_version": os_version,
+                    "timestamp": timestamp,
+                    "hardware_hashes": {
+                        "hash_mb": hw_hashes.get("hash_mb", "UNKNOWN"),
+                        "hash_cpu": hw_hashes.get("hash_cpu", "UNKNOWN"),
+                        "hash_ssd": hw_hashes.get("hash_ssd", "UNKNOWN")
+                    },
+                    "tpm_public_key": pub_key
+                }
 
-			# ── Discovery Failed — log and wait 60s before retrying ──────
-			self.logger.warning(
-				"[Watchdog] Discovery Failed. Retrying in %ds.",
-				_DISCOVERY_RETRY_SECONDS,
-			)
-			servicemanager.LogWarningMsg(
-				"Server discovery failed. Retrying in 60 seconds."
-			)
+                # Cryptographically sign the payload
+                serialized_payload = json.dumps(registration_payload, sort_keys=True)
+                signature = self.tpm.sign_payload(serialized_payload)
+                registration_payload["signature"] = signature
 
-			# Sleep in 1-second increments so SCM stop requests are honoured.
-			elapsed = 0
-			while elapsed < _DISCOVERY_RETRY_SECONDS:
-				wait_result = win32event.WaitForSingleObject(self.stop_event, 1000)
-				if wait_result == win32event.WAIT_OBJECT_0:
-					return False
-				elapsed += 1
+                received_id = self.courier.register_agent(registration_payload)
 
-	def _run_monitoring_iteration(self) -> None:
-		"""Execute one monitoring pass, collecting data and talking to the backend."""
-		_ensure_module_path()
+                if received_id:
+                    self.agent_id = received_id
+                    self.jwt_token = received_id
+                    save_cached_config(self.agent_id, self.jwt_token)
+                    self.logger.info("[Service] Registration successful. ID: %s", self.agent_id)
+                else:
+                    self.logger.warning("[Service] Registration failed. Backend offline? Retrying next iteration.")
+                    return
 
-		try:
-			import monitoring_core
-			import network_client
-			import socket
-			import platform
+            cycle_start = time.time()
+            self.logger.info("[Service] Starting monitoring iteration pass.")
 
-			if self.courier is None:
-				# Create the courier with the pre-verified base URL from
-				# the discovery phase.  set_base_url() derives the beacon
-				# endpoint automatically.
-				self.courier = network_client.EndpointCourier()
-				if self.base_url:
-					self.courier.set_base_url(self.base_url)
-				self.courier.start()
+            # B. Telemetry Gathering & WAL Queuing
+            processes = monitoring_core.get_running_processes()
+            notifier_running = any(p.get("name", "").lower() == "notifierui.exe" for p in processes)
 
-			# 0. Registration Phase
-			if self.jwt_token is None:
-				self.jwt_token = self._load_cached_token()
+            local_storage.enqueue_telemetry_log({
+                "event_type": "Process_Snapshot",
+                "payload": {"processes": processes},
+                "timestamp": cycle_start
+            })
 
-			if self.jwt_token is None:
-				hostname = socket.gethostname()
-				ip_address = socket.gethostbyname(hostname)
-				os_version = platform.platform()
-				hw_hashes = self.fingerprinter.get_hashes()
-				pub_key = self.tpm.generate_keys()
-				
-				self.jwt_token = self.courier.register_agent(
-					hostname, ip_address, os_version, hw_hashes, pub_key
-				)
-				if self.jwt_token is None:
-					self.logger.warning("Failed to register agent. Backend might be offline. Retrying next cycle.")
-					time.sleep(5)
-					return
-				
-				self._save_cached_token(self.jwt_token)
-				self.logger.info("Agent registered successfully. JWT Token acquired and cached.")
+            if not notifier_running:
+                self.logger.warning("[Service] UI Tamper detected: notifierUI.exe is not running.")
+                local_storage.enqueue_telemetry_log({
+                    "event_type": "Flagged_Process",
+                    "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
+                    "timestamp": cycle_start
+                })
 
-			processes = monitoring_core.get_running_processes()
-			drives = monitoring_core.detect_current_drives()
-			peripherals = monitoring_core.detect_peripheral_drives(drives)
-			active_window = monitoring_core.get_active_window()
-			screenshot = monitoring_core.capture_screenshot()
-			browser_history = monitoring_core.extract_browser_history(hours_back=1)
+            drives = monitoring_core.detect_current_drives()
+            peripherals = monitoring_core.detect_peripheral_drives(drives)
+            local_storage.enqueue_telemetry_log({
+                "event_type": "USB_Event",
+                "payload": {"drives": peripherals},
+                "timestamp": cycle_start
+            })
 
-			notifier_running = any(p.get("name", "").lower() == "notifierui.exe" for p in processes)
+            active_window = monitoring_core.get_active_window()
+            local_storage.enqueue_telemetry_log({
+                "event_type": "Active_Window",
+                "payload": {"active_window": active_window},
+                "timestamp": cycle_start
+            })
 
-			current_hostname = socket.gethostname()
-			if self.last_known_hostname is None:
-				self.last_known_hostname = current_hostname
+            history_data = monitoring_core.extract_browser_history(hours_back=1)
+            if history_data.get("status") == "success":
+                local_storage.enqueue_telemetry_log({
+                    "event_type": "Active_Window",
+                    "payload": {"browser_history": history_data},
+                    "timestamp": cycle_start
+                })
 
-			has_drifted = (current_hostname != self.last_known_hostname)
+            current_hostname = socket.gethostname()
+            if current_hostname != self.last_known_hostname:
+                local_storage.enqueue_telemetry_log({
+                    "event_type": "System_Error",
+                    "payload": {"message": f"Hostname changed from {self.last_known_hostname} to {current_hostname}"},
+                    "timestamp": cycle_start
+                })
+                self.last_known_hostname = current_hostname
 
-			telemetry_events = [
-				("processes", {"processes": processes}),
-				("drives", {"drives": peripherals}),
-				("active_window", {"active_window": active_window}),
-				("screenshot", {"screenshot": screenshot}),
-				("browser_history", {"browser_history": browser_history})
-			]
+            # C. Stealth Screenshots Direct Upload
+            screenshot_data = monitoring_core.capture_screenshot()
+            if screenshot_data.get("status") == "success":
+                file_path = screenshot_data.get("file_path")
+                if file_path and os.path.exists(file_path):
+                    upload_success = self.courier.upload_screenshot(self.agent_id, file_path)
+                    try:
+                        os.remove(file_path)
+                    except Exception as err:
+                        self.logger.error("[Service] Screenshot delete failed: %s", err)
 
-			if has_drifted:
-				telemetry_events.append((
-					"security_alert", 
-					{"message": f"Hostname changed from {self.last_known_hostname} to {current_hostname}"}
-				))
-				self.last_known_hostname = current_hostname
+            # D. Transmit Offline Telemetry Log Queue
+            pending_logs = local_storage.fetch_pending_logs(batch_size=50)
+            if pending_logs:
+                successfully_sent = []
+                for log in pending_logs:
+                    success = self.courier.upload_log(
+                        agent_id=self.agent_id,
+                        event_type=log["event_type"],
+                        event_data=log["event_data"]
+                    )
+                    if success:
+                        successfully_sent.append(log["id"])
+                
+                if successfully_sent:
+                    local_storage.purge_transmitted_logs(successfully_sent)
 
-			if not notifier_running:
-				telemetry_events.append((
-					"security_alert",
-					{"message": "notifierUI.exe is missing from the process list (UI Tampering)"}
-				))
+            # E. Beacon heartbeats and Remote Command processing
+            self.courier.send_beacon(self.agent_id)
+            commands = self.courier.get_pending_commands(self.agent_id)
 
-			for event_type, payload in telemetry_events:
-				telemetry_obj = TelemetryLog(
-					agent_id=self.jwt_token, 
-					event_type=event_type, 
-					payload=payload, 
-					timestamp=time.time()
-				)
-				signature_string = json.dumps(telemetry_obj.to_dict(), sort_keys=True)
-				signature = self.tpm.sign_payload(signature_string)
-				
-				self.courier.enqueue_log(self.jwt_token, signature, telemetry_obj)
+            if commands:
+                for cmd in commands:
+                    cmd_id = cmd.get("id")
+                    cmd_string = cmd.get("command_string", "").strip()
 
-		except Exception as exc:  # pragma: no cover - runtime safety path
-			self.logger.exception("Monitoring iteration failed: %s", exc)
-			servicemanager.LogErrorMsg(f"Monitoring iteration failed: {exc}")
-			time.sleep(2)
+                    # win32 process termination kill switch
+                    if cmd_string.lower().startswith("kill "):
+                        try:
+                            pid_to_kill = int(cmd_string.split(" ", 1)[1].strip())
+                            success, msg = monitoring_core.kill_process(pid_to_kill)
+                            
+                            result_dict = {
+                                "output": f"Win32 TerminateProcess on PID {pid_to_kill} succeeded." if success else "",
+                                "error": "" if success else f"Win32 TerminateProcess failed. Reason: {msg}",
+                                "exit_code": 0 if success else -3,
+                                "execution_time_ms": 0,
+                                "cwd": self.shell.current_directory,
+                                "blocked": False,
+                                "blocked_reason": None
+                            }
+                            self.courier.submit_command_result(cmd_id, result_dict)
+                        except Exception as err:
+                            self.courier.submit_command_result(cmd_id, {
+                                "output": "",
+                                "error": str(err),
+                                "exit_code": -3,
+                                "execution_time_ms": 0,
+                                "cwd": self.shell.current_directory,
+                                "blocked": False
+                            })
+                    else:
+                        result_dict = self.shell.execute(cmd_string)
+                        self.courier.submit_command_result(cmd_id, result_dict)
 
-	def main(self) -> None:
-		"""Primary watchdog loop.
+        except Exception as exc:
+            self.logger.exception("[Service] Critical failure in loop iteration: %s", exc)
+            servicemanager.LogErrorMsg(f"Monitoring iteration failed: {exc}")
 
-		The loop waits on the stop event in short intervals so the service can
-		respond quickly to control-manager stop requests without busy-waiting.
-		"""
+    def main(self) -> None:
+        """Main service loop checking stop event utilizing math jitter sleep."""
+        servicemanager.LogInfoMsg("Watchdog service loop entered.")
+        self.logger.info("[Service] Watchdog service loop entered.")
 
-		servicemanager.LogInfoMsg("Watchdog loop entered.")
+        while True:
+            # 1. Run iterative monitoring pass
+            self._run_monitoring_iteration()
 
-		while True:
-			wait_result = win32event.WaitForSingleObject(self.stop_event, 1000)
-			if wait_result == win32event.WAIT_OBJECT_0:
-				break
+            # 2. Get mathematically jittered sleep duration (8.0s - 12.0s)
+            sleep_time = get_jittered_sleep(JITTER_INTERVAL_SECONDS, JITTER_FACTOR)
+            
+            # 3. Perform a responsive win32 sleep wait (SCM stop interrupts immediately)
+            wait_result = win32event.WaitForSingleObject(self.stop_event, int(sleep_time * 1000))
+            if wait_result == win32event.WAIT_OBJECT_0:
+                break
 
-			self._run_monitoring_iteration()
-
-		servicemanager.LogInfoMsg("Watchdog loop exiting cleanly.")
-		self.logger.info("Service loop stopped.")
+        servicemanager.LogInfoMsg("Watchdog service loop exiting cleanly.")
+        self.logger.info("[Service] Service loop stopped.")
 
 
 def main() -> None:
-	"""Console/service entry point used by pywin32."""
-
-	win32serviceutil.HandleCommandLine(EndpointWatchdogService)
+    """Entry point."""
+    win32serviceutil.HandleCommandLine(EndpointWatchdogService)
 
 
 if __name__ == "__main__":
-	main()
+    main()

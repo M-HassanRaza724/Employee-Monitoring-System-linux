@@ -122,7 +122,7 @@ def register_agent(agent_data: schemas.AgentRegister, db: Session = Depends(get_
     return db_agent
 
 @router.post("/beacon/{agent_id}", response_model=list[schemas.CommandResponse])
-def agent_beacon(agent_id: int, db: Session = Depends(get_db)):
+def agent_beacon(agent_id: str, db: Session = Depends(get_db)):
     """The heartbeat. Agent calls this every X seconds to show it's online and fetch commands."""
     agent = db.query(models.Agent).filter(models.Agent.id == agent_id).first()
     if not agent:
@@ -145,7 +145,7 @@ def agent_beacon(agent_id: int, db: Session = Depends(get_db)):
     return commands
 
 @router.post("/upload/logs/{agent_id}")
-def upload_logs(agent_id: int, log_data: schemas.LogCreate, db: Session = Depends(get_db)):
+def upload_logs(agent_id: str, log_data: schemas.LogCreate, db: Session = Depends(get_db)):
     """Agent dumps keystrokes, process lists, or USB events here."""
     db_log = models.Log(agent_id=agent_id, **log_data.model_dump())
     db.add(db_log)
@@ -154,7 +154,7 @@ def upload_logs(agent_id: int, log_data: schemas.LogCreate, db: Session = Depend
 
 
 @router.post("/upload/screenshot/{agent_id}")
-def upload_screenshot(agent_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+def upload_screenshot(agent_id: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Agent uploads a compressed screenshot JPEG here."""
     
     # 1. Verify the agent actually exists in the database

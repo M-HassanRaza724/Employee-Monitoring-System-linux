@@ -69,7 +69,7 @@ def issue_remote_command(
 
 @router.get("/pending", response_model=list[schemas.RemoteCommandResponse])
 def get_pending_commands(
-    agent_id: int = Query(..., description="Agent ID to fetch commands for"),
+    agent_id: str = Query(..., description="Agent ID to fetch commands for"),
     db: Session = Depends(get_db),
 ):
     """
@@ -162,7 +162,7 @@ def submit_command_result(
 
 @router.get("/history", response_model=schemas.RemoteCommandList)
 def get_command_history(
-    agent_id: Optional[int] = Query(None, description="Filter by agent ID"),
+    agent_id: Optional[str] = Query(None, description="Filter by agent ID"),
     status: Optional[str] = Query(None, description="Filter by status (pending, completed, blocked, failed)"),
     limit: int = Query(50, ge=1, le=200, description="Number of records to return"),
     offset: int = Query(0, ge=0, description="Offset for pagination"),

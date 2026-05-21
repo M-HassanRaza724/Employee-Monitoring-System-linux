@@ -16,6 +16,7 @@ import mss
 import sqlite3
 import shutil
 import time
+import subprocess
 from typing import Callable
 
 DRIVE_UNKNOWN     = 0
@@ -276,7 +277,7 @@ def kill_process(pid: int) -> tuple[bool, str]:
 
 
 def _get_logical_drives() -> int:
-    """
+    r"""
     Calls GetLogicalDrives() via kernel32.dll.
     
     Returns a bitmask. Bit 0 = A:\, bit 1 = B:\, ..., bit 25 = Z:\.
@@ -294,6 +295,51 @@ def _get_logical_drives() -> int:
 
     
     return kernel32.GetLogicalDrives()
+
+
+def get_system_hardware_primitives() -> dict[str, str]:
+    """Extract raw string identifiers for motherboard, CPU, and primary storage.
+
+    This function extracts CPU ID, Motherboard Serial Number, and Disk Drive
+    Serial Number directly from native system binaries (wmic). It uses the
+    CREATE_NO_WINDOW creation flag (0x08000000) to ensure that no command
+    prompt window flashes on the desktop when executing background queries.
+
+    Returns:
+        dict: A flat dictionary containing cpu_id, motherboard_serial, and storage_serial.
+    """
+    def query_wmic(command: str) -> str:
+        try:
+            # We use CREATE_NO_WINDOW to ensure no console flashes during execution
+            creation_flags = 0
+            if hasattr(subprocess, 'CREATE_NO_WINDOW'):
+                creation_flags = subprocess.CREATE_NO_WINDOW
+            else:
+                creation_flags = 0x08000000
+
+            output = subprocess.check_output(
+                command, 
+                shell=True, 
+                text=True, 
+                creationflags=creation_flags
+            )
+            # wmic output typically has: header row, data row, empty lines.
+            lines = [line.strip() for line in output.split('\n') if line.strip()]
+            if len(lines) > 1:
+                return lines[1]
+            return "UNKNOWN"
+        except Exception:
+            return "UNKNOWN"
+
+    cpu_id = query_wmic("wmic cpu get processorid")
+    motherboard_serial = query_wmic("wmic baseboard get serialnumber")
+    storage_serial = query_wmic("wmic diskdrive get serialnumber")
+
+    return {
+        "cpu_id": cpu_id,
+        "motherboard_serial": motherboard_serial,
+        "storage_serial": storage_serial
+    }
 
 def _get_drive_type(root_path: str) -> int:
     """

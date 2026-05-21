@@ -1,29 +1,21 @@
-"""Network courier module for the endpoint."""
+"""Dumb Courier transport layer for the Endpoint.
+
+This module is completely stateless and handles only low-level network I/O status,
+HTTP requests, and raw server communication. It carries zero state, does not compute
+cryptographic signatures or hashes, and is entirely free of telemetry schema definitions.
+"""
 
 from __future__ import annotations
-import configparser
-import hashlib
-import hmac
-import json
-import logging
 import os
-import random
-import socket
-import threading
 import time
-import queue
-from typing import TYPE_CHECKING
+import socket
+import hmac
+import hashlib
+import logging
+import configparser
 import requests
 
-from models import TelemetryLog, LogCreate
-
 logger = logging.getLogger(__name__)
-
-_BEACON_URL = "http://admin-server.local:8000/api/agent/beacon"
-
-_BEACON_BASE_SECONDS: float = 30.0
-_BEACON_JITTER_FRACTION: float = 0.20
-_BEACON_MIN_SECONDS: float = 5.0
 
 _CONFIG_PATH: str = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "config.ini"
@@ -34,10 +26,12 @@ _UDP_DISCOVERY_PORT: int = 9999
 _UDP_LISTEN_TIMEOUT: float = 15.0
 _HEALTH_CHECK_TIMEOUT: float = 3.0
 
-_UDP_MAGIC_WORD: str = "C2_SERVER_IP:"
 _C2_AUTH_MAGIC: str = "C2_AUTH"
 _C2_REPLAY_WINDOW_SECONDS: int = 30
 _c2_verified_hostname: str | None = None
+
+
+# ── Server Discovery Mechanism (Transport Layer) ───────────────────────────
 
 def _read_discovery_key() -> str:
     try:
@@ -53,6 +47,7 @@ def _read_discovery_key() -> str:
     except (configparser.Error, OSError) as exc:
         logger.warning("[Resolver] C2_AUTH: Could not read discovery_key — %s.", exc)
     return ""
+
 
 def _verify_c2_auth_packet(raw_payload: str) -> tuple[str, str] | None:
     parts = raw_payload.split(":")
@@ -92,6 +87,7 @@ def _verify_c2_auth_packet(raw_payload: str) -> tuple[str, str] | None:
 
     return ip, hostname
 
+
 def _verify_health(ip: str, port: int = _DEFAULT_SERVER_PORT) -> bool:
     url = f"http://{ip}:{port}/health"
     try:
@@ -99,6 +95,7 @@ def _verify_health(ip: str, port: int = _DEFAULT_SERVER_PORT) -> bool:
         return resp.status_code < 400
     except requests.exceptions.RequestException:
         return False
+
 
 def _read_cached_ip() -> str | None:
     try:
@@ -110,6 +107,7 @@ def _read_cached_ip() -> str | None:
     except (configparser.Error, OSError):
         pass
     return None
+
 
 def _dns_lookup() -> str | None:
     try:
@@ -126,6 +124,7 @@ def _dns_lookup() -> str | None:
     except OSError:
         pass
     return None
+
 
 def _udp_broadcast_listen() -> str | None:
     sock: socket.socket | None = None
@@ -157,6 +156,7 @@ def _udp_broadcast_listen() -> str | None:
             sock.close()
     return None
 
+
 def _persist_resolved(
     ip: str,
     hostname: str | None = None,
@@ -181,7 +181,9 @@ def _persist_resolved(
     except OSError:
         pass
 
+
 def resolve_admin_backend(port: int = _DEFAULT_SERVER_PORT) -> str | None:
+    """Cascade resolver: Hashing config.ini Cache -> DNS -> UDP Broadcaster."""
     stages: list[tuple[str, object]] = [
         ("config.ini cache", _read_cached_ip),
         ("DNS lookup",       _dns_lookup),
@@ -198,131 +200,97 @@ def resolve_admin_backend(port: int = _DEFAULT_SERVER_PORT) -> str | None:
     return None
 
 
+# ── The Dumb Courier Class ─────────────────────────────────────────────────
+
 class EndpointCourier:
+    """The stateless, synchronous courier for POST/GET payload operations."""
+
     def __init__(self, base_url: str | None = None) -> None:
         self.base_url: str | None = base_url
-        self.beacon_url: str = (
-            f"{base_url}/api/agent/beacon" if base_url else ""
-        )
-        self._stop_event: threading.Event = threading.Event()
-        self._thread: threading.Thread | None = None
-        self.outbound_queue = queue.Queue()
 
     def set_base_url(self, base_url: str) -> None:
         self.base_url = base_url
-        self.beacon_url = f"{base_url}/api/agent/beacon"
 
-    def start(self) -> None:
-        if self._thread and self._thread.is_alive():
-            return
-
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._beacon_loop,
-            name="EndpointCourierBeacon",
-            daemon=True,
-        )
-        self._thread.start()
-
-    def stop(self, timeout: float = 10.0) -> None:
-        self._stop_event.set()
-        if self._thread:
-            self._thread.join(timeout=timeout)
-
-    def register_agent(self, hostname: str, ip_address: str, os_version: str, hw_hashes: dict, pub_key: str) -> str | None:
-        """Register the endpoint with the backend to receive a JWT token."""
-        agent_data = {
-            "hostname": hostname,
-            "ip_address": ip_address,
-            "os_version": os_version,
-            "hw_hashes": hw_hashes,
-            "pub_key": pub_key
-        }
+    def register_agent(self, registration_payload: dict) -> str | None:
+        """Register the endpoint with the backend to receive the secure string ID."""
+        url = f"{self.base_url}/api/agent/register"
+        logger.info("[Courier] Registering agent at URL: %s", url)
         try:
-            response = requests.post(f"{self.base_url}/api/agent/register", json=agent_data, timeout=5)
+            response = requests.post(url, json=registration_payload, timeout=10)
+            logger.info("[Courier] Registration Response Status: %d", response.status_code)
             response.raise_for_status()
-            jwt_token = response.json().get("token")
+            jwt_token = response.json().get("id")
             return jwt_token
         except requests.exceptions.RequestException as exc:
-            logger.error(f"[Courier] register_agent failed: {exc}")
+            logger.error("[Courier] register_agent failed: %s", exc)
             return None
 
-    def enqueue_log(self, token: str, signature: str, telemetry_obj: TelemetryLog):
-        try:
-            self.outbound_queue.put_nowait((token, signature, telemetry_obj))
-        except queue.Full:
-            pass
-
-    def _beacon_loop(self) -> None:
-        while not self._stop_event.is_set():
-            staged: list[tuple[str, str, TelemetryLog]] = []
-            while True:
-                try:
-                    item = self.outbound_queue.get_nowait()
-                    staged.append(item)
-                except queue.Empty:
-                    break
-
-            if staged:
-                for token, signature, telemetry_obj in staged:
-                    payload = telemetry_obj.to_dict()
-                    headers = {
-                        "Authorization": f"Bearer {token}",
-                        "X-TPM-Signature": signature
-                    }
-                    try:
-                        response = requests.post(
-                            self.beacon_url,
-                            json=payload,
-                            headers=headers,
-                            timeout=10,
-                        )
-                        response.raise_for_status()
-                    except requests.exceptions.RequestException as exc:
-                        logger.error(f"[Courier] Network error sending log: {exc}")
-                        try:
-                            self.outbound_queue.put_nowait((token, signature, telemetry_obj))
-                        except queue.Full:
-                            pass
-
-            sigma = _BEACON_BASE_SECONDS * _BEACON_JITTER_FRACTION
-            total_sleep = max(_BEACON_MIN_SECONDS, random.gauss(_BEACON_BASE_SECONDS, sigma))
-
-            elapsed = 0.0
-            while elapsed < total_sleep and not self._stop_event.is_set():
-                time.sleep(1.0)
-                elapsed += 1.0
-
-    def upload_telemetry(self, token: str, signature: str, telemetry_obj: TelemetryLog) -> bool:
-        # Legacy method adapting to new structure
-        payload = telemetry_obj.to_dict()
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "X-TPM-Signature": signature
+    def upload_log(self, agent_id: str, event_type: str, event_data: str) -> bool:
+        """Synchronously upload a pre-formed single telemetry event log."""
+        url = f"{self.base_url}/api/agent/upload/logs/{agent_id}"
+        payload = {
+            "event_type": event_type,
+            "event_data": event_data
         }
+        logger.info("[Courier] Uploading log (Type: %s) to: %s", event_type, url)
         try:
-            response = requests.post(
-                f"{self.base_url}/api/agent/upload/logs",
-                json=payload,
-                headers=headers,
-                timeout=5,
-            )
-            response.raise_for_status()
-            return True
-        except requests.exceptions.RequestException as e:
+            response = requests.post(url, json=payload, timeout=10)
+            logger.info("[Courier] Upload Log Response Status: %d", response.status_code)
+            return response.status_code in (200, 201)
+        except requests.exceptions.RequestException as exc:
+            logger.error("[Courier] upload_log failed: %s", exc)
             return False
 
-    def poll_beacon(self, token: str) -> list[str]:
-        """Poll the backend for pending commands."""
-        headers = {"Authorization": f"Bearer {token}"}
+    def upload_screenshot(self, agent_id: str, file_path: str) -> bool:
+        """Synchronously upload a screen capture tmp file via multipart/form-data."""
+        url = f"{self.base_url}/api/agent/upload/screenshot/{agent_id}"
+        filename = os.path.basename(file_path)
+        logger.info("[Courier] Uploading screenshot file: %s to %s", filename, url)
         try:
-            response = requests.post(
-                f"{self.base_url}/api/agent/beacon/poll",
-                headers=headers,
-                timeout=5,
-            )
+            with open(file_path, "rb") as fh:
+                files = {"file": (filename, fh, "image/jpeg")}
+                response = requests.post(url, files=files, timeout=20)
+            logger.info("[Courier] Screenshot Upload Response Status: %d", response.status_code)
+            return response.status_code in (200, 201)
+        except requests.exceptions.RequestException as exc:
+            logger.error("[Courier] upload_screenshot failed: %s", exc)
+            return False
+
+    def get_pending_commands(self, agent_id: str) -> list[dict]:
+        """GET all pending remote control commands from backend queue."""
+        url = f"{self.base_url}/api/remote-commands/pending"
+        params = {"agent_id": agent_id}
+        logger.info("[Courier] Polling pending commands from: %s", url)
+        try:
+            response = requests.get(url, params=params, timeout=10)
+            logger.info("[Courier] Poll Commands Response Status: %d", response.status_code)
             response.raise_for_status()
-            commands = response.json().get("commands", [])
-            return [cmd.get("command_string") for cmd in commands if "command_string" in cmd]
-        except requests.exceptions.RequestException as e:
+            return response.json()
+        except requests.exceptions.RequestException as exc:
+            logger.error("[Courier] get_pending_commands failed: %s", exc)
+            return []
+
+    def submit_command_result(self, command_id: int, result: dict) -> bool:
+        """PATCH a command's structured execution result back to control endpoint."""
+        url = f"{self.base_url}/api/remote-commands/{command_id}/result"
+        logger.info("[Courier] Patching command %d result to: %s", command_id, url)
+        try:
+            response = requests.patch(url, json=result, timeout=10)
+            logger.info("[Courier] Submit Result Response Status: %d", response.status_code)
+            return response.status_code in (200, 201)
+        except requests.exceptions.RequestException as exc:
+            logger.error("[Courier] submit_command_result failed: %s", exc)
+            return False
+
+    def send_beacon(self, agent_id: str) -> list[dict]:
+        """POST heartbeat to update last_seen and get standard commands."""
+        url = f"{self.base_url}/api/agent/beacon/{agent_id}"
+        logger.info("[Courier] Sending active beacon heartbeat to: %s", url)
+        try:
+            response = requests.post(url, timeout=10)
+            logger.info("[Courier] Heartbeat Response Status: %d", response.status_code)
+            response.raise_for_status()
+            return response.json()
+        except requests.exceptions.RequestException as exc:
+            logger.error("[Courier] send_beacon heartbeat failed: %s", exc)
             return []

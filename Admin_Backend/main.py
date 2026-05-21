@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import models
 from database import engine, Base
-from routers import agent, dashboard, notifications
+from routers import agent, dashboard, notifications, remote_control
 from fastapi.staticfiles import StaticFiles
 import socket
 import threading
@@ -165,6 +165,7 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 app.include_router(agent.router)
 app.include_router(dashboard.router)
 app.include_router(notifications.router)
+app.include_router(remote_control.router)
 
 @app.get("/")
 def root():
