@@ -2,17 +2,22 @@ import { useEffect, useState } from "react";
 import { Loader2, AlertCircle } from "lucide-react";
 import { fetchAgentStats } from "../services/api";
 
-export default function SystemOverview({ systemName }) {
+export default function SystemOverview({ systemName, agentId }) {
 	const [stats, setStats] = useState(null);
 	const [isLoading, setIsLoading] = useState(true);
 	const [hasError, setHasError] = useState(false);
-	const agentId = 1;
 
 	useEffect(() => {
 		let isMounted = true;
 
 		const getStats = async () => {
 			try {
+				if (!agentId) {
+					if (isMounted) {
+						setIsLoading(false);
+					}
+					return;
+				}
 				const data = await fetchAgentStats(agentId);
 				if (isMounted) {
 					setStats(data);

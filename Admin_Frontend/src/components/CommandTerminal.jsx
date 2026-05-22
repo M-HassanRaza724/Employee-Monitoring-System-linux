@@ -2,14 +2,15 @@ import { Maximize2, Loader2 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { issueRemoteCommand, fetchCommandHistory } from "../services/api";
 
-export default function CommandTerminal({ onFullScreen, isFullScreen }) {
+
+export default function CommandTerminal({ agentId, onFullScreen, isFullScreen }) {
 	const [input, setInput] = useState("");
 	const [history, setHistory] = useState([
 		"System initialized. Secure connection established.",
 		"Waiting for remote commands..."
 	]);
 	const [isSubmitting, setIsSubmitting] = useState(false);
-	const agentId = 1;
+	// agentId is supplied by parent route
 	const terminalEndRef = useRef(null);
 
 	// Auto-scroll to bottom when history updates

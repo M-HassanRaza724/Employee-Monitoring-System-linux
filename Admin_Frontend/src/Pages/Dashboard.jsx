@@ -106,11 +106,11 @@ export default function Dashboard() {
     };
   }, [isFlaggedModalOpen]);
 
-  const handleKillProcess = async (pid) => {
+  const handleKillProcess = async (pid, agentId = null) => {
     if (!pid) return;
     try {
       setKillingPid(pid);
-      await killProcess(pid);
+      await killProcess(pid, agentId);
       setFlaggedProcesses((prev) => prev.filter((p) => p.pid !== pid));
     } catch (error) {
       console.error("Failed to kill global process", error);
@@ -193,7 +193,7 @@ export default function Dashboard() {
               <SystemRow
                 key={system.id}
                 system={system}
-                onClick={() => navigate('/employees', { state: { selectedUser: system.hostname || system.ip_address } })}
+                onClick={() => navigate('/employees', { state: { selectedAgentId: system.id, selectedUser: system.hostname || system.ip_address } })}
               />
             ))
           )}
@@ -246,7 +246,7 @@ export default function Dashboard() {
                         <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-400">{proc.memoryUsage || proc.memory_usage || "Unknown"}</td>
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <button
-                            onClick={() => handleKillProcess(proc.pid || proc.id)}
+                            onClick={() => handleKillProcess(proc.pid || proc.id, proc.agent_id || proc.agentId)}
                             disabled={killingPid === (proc.pid || proc.id)}
                             className="rounded-md border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-red-600 dark:text-red-400 transition-all hover:bg-red-100 dark:hover:bg-red-900/50 hover:text-red-700 dark:hover:text-red-200 hover:shadow-[0_0_10px_rgba(239,68,68,0.2)] disabled:opacity-50"
                           >
