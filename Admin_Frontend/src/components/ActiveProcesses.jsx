@@ -22,12 +22,12 @@ function ProcessRow({ app, onKill, isKilling }) {
 	);
 }
 
-export default function ActiveProcesses({ onFullScreen, isFullScreen }) {
+export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen }) {
 	const [processes, setProcesses] = useState([]);
 	const [isLoading, setIsLoading] = useState(true);
 	const [hasError, setHasError] = useState(false);
 	const [killingPid, setKillingPid] = useState(null);
-	const agentId = 1;
+	// agentId is passed as prop from parent route
 
 	useEffect(() => {
 		let isMounted = true;
@@ -62,7 +62,7 @@ export default function ActiveProcesses({ onFullScreen, isFullScreen }) {
 		if (!pid) return;
 		try {
 			setKillingPid(pid);
-			await killProcess(pid);
+			await killProcess(pid, agentId);
 			// Optimistically remove the process from the list
 			setProcesses((prev) => prev.filter((p) => p.pid !== pid));
 		} catch (error) {

@@ -186,11 +186,40 @@ export const fetchAgentProcesses = async (agentId) => {
   }
 };
 
-export const killProcess = async (pid) => {
+export const killProcess = async (pid, agentId = null) => {
   try {
-    return await apiClient.post(`/api/admin/processes/${pid}/kill`);
+    const payload = agentId ? { agent_id: agentId } : {};
+    return await apiClient.post(`/api/admin/processes/${pid}/kill`, payload);
   } catch (error) {
     console.error(`Error in killProcess for PID ${pid}:`, error);
+    return null;
+  }
+};
+
+// Request a live screenshot from the agent (queues command)
+export const requestAgentScreenshot = async (agentId) => {
+  try {
+    return await apiClient.post(`/api/admin/screenshot/${agentId}`);
+  } catch (error) {
+    console.error(`Error in requestAgentScreenshot for agent ${agentId}:`, error);
+    return null;
+  }
+};
+
+// Download generated PDF report for a specific agent
+export const downloadAgentReport = async (agentId) => {
+  try {
+    // Ask axios to return binary data. The interceptor above automatically returns response.data,
+    // so we need to call axios directly to get the full response blob.
+    const base = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+    const raw = await axios.get(`${base}/api/admin/report/${agentId}`, {
+      responseType: 'blob',
+      timeout: 30000,
+      headers: { 'Content-Type': 'application/pdf' }
+    });
+    return raw.data;
+  } catch (error) {
+    console.error(`Error in downloadAgentReport for agent ${agentId}:`, error);
     return null;
   }
 };

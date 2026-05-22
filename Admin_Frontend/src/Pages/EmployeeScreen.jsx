@@ -5,11 +5,13 @@ import ActiveProcesses from "../components/ActiveProcesses";
 import LogsTable from "../components/LogsTable";
 import CommandTerminal from "../components/CommandTerminal";
 import { Download, MonitorPlay, X } from "lucide-react";
+import { requestAgentScreenshot, downloadAgentReport } from "../services/api";
 
 export default function EmployeeScreen() {
   const [fullScreenView, setFullScreenView] = useState(null);
   const { state } = useLocation();
   const initialUser = state?.selectedUser;
+  const agentId = state?.selectedAgentId;
 
   const renderFullScreenComponent = () => {
     switch (fullScreenView) {
@@ -33,12 +35,34 @@ export default function EmployeeScreen() {
 
           {/* Action Buttons */}
           <div className="flex items-center gap-4">
-            <button className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 px-5 py-2.5 text-sm font-semibold text-slate-900 dark:text-slate-200 shadow-sm transition-all hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-cyan-500/50 hover:text-cyan-600 dark:hover:text-cyan-400 hover:shadow-[0_0_15px_rgba(6,182,212,0.15)] focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2 focus:ring-offset-slate-900">
+            <button
+              onClick={async () => {
+                if (!agentId) return;
+                const blob = await downloadAgentReport(agentId);
+                if (blob) {
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `Security_Report_${String(agentId).slice(0,8)}.pdf`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                }
+              }}
+              className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 px-5 py-2.5 text-sm font-semibold text-slate-900 dark:text-slate-200 shadow-sm transition-all hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-cyan-500/50 hover:text-cyan-600 dark:hover:text-cyan-400 hover:shadow-[0_0_15px_rgba(6,182,212,0.15)] focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2 focus:ring-offset-slate-900"
+            >
               <Download className="h-4 w-4" />
               Generate Report
             </button>
 
-            <button className="flex items-center gap-2 rounded-lg border border-red-200 dark:border-red-900/30 bg-red-50 dark:bg-red-950/20 px-5 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400 shadow-sm transition-all hover:bg-red-100 dark:hover:bg-red-900/40 hover:border-red-300 dark:hover:border-red-500/50 hover:text-red-700 dark:hover:text-red-300 hover:shadow-[0_0_15px_rgba(239,68,68,0.15)] focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 focus:ring-offset-slate-900">
+            <button
+              onClick={async () => {
+                if (!agentId) return;
+                await requestAgentScreenshot(agentId);
+              }}
+              className="flex items-center gap-2 rounded-lg border border-red-200 dark:border-red-900/30 bg-red-50 dark:bg-red-950/20 px-5 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400 shadow-sm transition-all hover:bg-red-100 dark:hover:bg-red-900/40 hover:border-red-300 dark:hover:border-red-500/50 hover:text-red-700 dark:hover:text-red-300 hover:shadow-[0_0_15px_rgba(239,68,68,0.15)] focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 focus:ring-offset-slate-900"
+            >
               <MonitorPlay className="h-4 w-4" />
               Get Screenshot
             </button>
@@ -49,18 +73,18 @@ export default function EmployeeScreen() {
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Left Column */}
           <div className="flex flex-col min-w-0">
-            <ActiveProcesses onFullScreen={() => setFullScreenView('processes')} />
+            <ActiveProcesses agentId={agentId} onFullScreen={() => setFullScreenView('processes')} />
           </div>
 
           {/* Right Column (Command Terminal) */}
           <div className="flex flex-col min-w-0">
-            <CommandTerminal onFullScreen={() => setFullScreenView('terminal')} />
+            <CommandTerminal agentId={agentId} onFullScreen={() => setFullScreenView('terminal')} />
           </div>
         </section>
 
         {/* Bottom Section */}
         <section className="flex flex-col">
-          <LogsTable onFullScreen={() => setFullScreenView('logs')} />
+          <LogsTable agentId={agentId} onFullScreen={() => setFullScreenView('logs')} />
         </section>
       </div>
 

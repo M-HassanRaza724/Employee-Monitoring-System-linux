@@ -26,11 +26,12 @@ function LogRow({ log, formatTimestamp }) {
 	);
 }
 
-export default function LogsTable({ onFullScreen, isFullScreen }) {
+
+export default function LogsTable({ agentId, onFullScreen, isFullScreen }) {
 	const [logs, setLogs] = useState([]);
 	const [hasError, setHasError] = useState(false);
 	const [isLoading, setIsLoading] = useState(true);
-	const agentId = 1;
+
 
 	useEffect(() => {
 		let isMounted = true;
