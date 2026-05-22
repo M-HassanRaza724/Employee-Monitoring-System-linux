@@ -1,5 +1,6 @@
-import { Maximize2 } from "lucide-react";
-import { useState } from "react";
+import { Maximize2, Loader2 } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { issueRemoteCommand, fetchCommandHistory } from "../services/api";
 
 export default function CommandTerminal({ onFullScreen, isFullScreen }) {
 	const [input, setInput] = useState("");
@@ -7,11 +8,88 @@ export default function CommandTerminal({ onFullScreen, isFullScreen }) {
 		"System initialized. Secure connection established.",
 		"Waiting for remote commands..."
 	]);
+	const [isSubmitting, setIsSubmitting] = useState(false);
+	const agentId = 1;
+	const terminalEndRef = useRef(null);
 
-	const handleKeyDown = (e) => {
-		if (e.key === "Enter" && input.trim() !== "") {
-			setHistory((prev) => [...prev, `> ${input}`, `Command '${input}' recognized. Execution pending...`]);
+	// Auto-scroll to bottom when history updates
+	useEffect(() => {
+		if (terminalEndRef.current) {
+			terminalEndRef.current.scrollIntoView({ behavior: "smooth" });
+		}
+	}, [history]);
+
+	useEffect(() => {
+		let isMounted = true;
+
+		const getHistory = async () => {
+			if (!agentId) return;
+			try {
+				const response = await fetchCommandHistory({ agent_id: agentId });
+				if (isMounted && response?.commands) {
+					// Backend returns descending (newest first). We need ascending (oldest first) for terminal
+					const sortedCmds = response.commands.slice().reverse();
+					
+					const newHistory = [
+						"System initialized. Secure connection established.",
+						"Waiting for remote commands..."
+					];
+					
+					sortedCmds.forEach(cmd => {
+						newHistory.push(`> ${cmd.command_string}`);
+						
+						if (cmd.status === "pending" || cmd.status === "executing") {
+							newHistory.push(`Execution pending...`);
+						} else if (cmd.status === "completed") {
+							if (cmd.output) {
+								const lines = cmd.output.split('\n');
+								lines.forEach(l => {
+									// Ignore empty trailing lines
+									if (l.trim() !== "") newHistory.push(l);
+								});
+							} else {
+								newHistory.push(`[Command completed successfully]`);
+							}
+						} else if (cmd.status === "failed") {
+							newHistory.push(`[FAILED] ${cmd.error || "Unknown error"}`);
+						} else if (cmd.status === "blocked") {
+							newHistory.push(`[BLOCKED] ${cmd.blocked_reason || "Action not permitted"}`);
+						}
+					});
+					
+					setHistory(newHistory);
+				}
+			} catch (error) {
+				console.error("Failed to fetch command history", error);
+			}
+		};
+
+		getHistory();
+		const intervalId = setInterval(getHistory, 2000);
+
+		return () => {
+			isMounted = false;
+			clearInterval(intervalId);
+		};
+	}, [agentId]);
+
+	const handleKeyDown = async (e) => {
+		if (e.key === "Enter" && input.trim() !== "" && !isSubmitting) {
+			const cmd = input.trim();
 			setInput("");
+			if (!agentId) return;
+			setIsSubmitting(true);
+			
+			// Optimistic UI update
+			setHistory((prev) => [...prev, `> ${cmd}`, `Command '${cmd}' issued. Waiting for agent...`]);
+			
+			try {
+				await issueRemoteCommand(agentId, cmd);
+			} catch (error) {
+				setHistory((prev) => [...prev, `[SYSTEM ERROR] Failed to deliver command.`]);
+			} finally {
+				setIsSubmitting(false);
+			}
 		}
 	};
 
@@ -37,10 +115,11 @@ export default function CommandTerminal({ onFullScreen, isFullScreen }) {
 			<div className="flex-1 flex flex-col bg-slate-950 dark:bg-black p-4 font-mono text-sm text-emerald-500 overflow-y-auto [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-emerald-900/50">
 				<div className="flex-1 flex flex-col justify-end space-y-1">
 					{history.map((line, idx) => (
-						<div key={idx} className={`${line.startsWith('>') ? 'text-emerald-300' : 'text-emerald-500/80'}`}>
+						<div key={idx} className={`${line.startsWith('>') ? 'text-emerald-300' : 'text-emerald-500/80'} ${line.startsWith('[FAILED]') || line.startsWith('[SYSTEM ERROR]') ? 'text-red-400' : ''} ${line.startsWith('[BLOCKED]') ? 'text-yellow-400' : ''} whitespace-pre-wrap`}>
 							{line}
 						</div>
 					))}
+					<div ref={terminalEndRef} />
 				</div>
 				<div className="mt-2 flex items-center gap-2 text-emerald-400">
 					<span>{'>'}</span>
@@ -49,11 +128,13 @@ export default function CommandTerminal({ onFullScreen, isFullScreen }) {
 						value={input}
 						onChange={(e) => setInput(e.target.value)}
 						onKeyDown={handleKeyDown}
-						className="flex-1 bg-transparent outline-none focus:ring-0 text-emerald-400 caret-emerald-400 placeholder:text-emerald-800"
-						placeholder="Enter command..."
+						disabled={isSubmitting}
+						className="flex-1 bg-transparent outline-none focus:ring-0 text-emerald-400 caret-emerald-400 placeholder:text-emerald-800 disabled:opacity-50"
+						placeholder={isSubmitting ? "Executing..." : "Enter command..."}
 						spellCheck="false"
 						autoComplete="off"
 					/>
+					{isSubmitting && <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />}
 				</div>
 			</div>
 		</section>

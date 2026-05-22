@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Maximize2 } from "lucide-react";
+import { Maximize2, Loader2, AlertCircle } from "lucide-react";
+import { fetchAgentLogs } from "../services/api";
 
 const badgeStyles = {
 	Keystroke: "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40",
@@ -28,39 +29,37 @@ function LogRow({ log, formatTimestamp }) {
 export default function LogsTable({ onFullScreen, isFullScreen }) {
 	const [logs, setLogs] = useState([]);
 	const [hasError, setHasError] = useState(false);
+	const [isLoading, setIsLoading] = useState(true);
 	const agentId = 1;
-	const endpoint = `http://localhost:8000/api/admin/logs/${agentId}`;
 
 	useEffect(() => {
 		let isMounted = true;
 
-		const fetchLogs = async () => {
+		const getLogs = async () => {
+			if (!agentId) return;
 			try {
-				const response = await fetch(endpoint);
-				if (!response.ok) {
-					throw new Error(`Request failed: ${response.status}`);
-				}
-				const data = await response.json();
+				const data = await fetchAgentLogs(agentId);
 				if (isMounted) {
 					setLogs(Array.isArray(data) ? data : []);
 					setHasError(false);
+					setIsLoading(false);
 				}
 			} catch (error) {
 				if (isMounted) {
 					setHasError(true);
-					setLogs([]);
+					setIsLoading(false);
 				}
 			}
 		};
 
-		fetchLogs();
-		const intervalId = setInterval(fetchLogs, 2000);
+		getLogs();
+		const intervalId = setInterval(getLogs, 2000);
 
 		return () => {
 			isMounted = false;
 			clearInterval(intervalId);
 		};
-	}, [endpoint]);
+	}, [agentId]);
 
 	const formatTimestamp = (value) => {
 		const parsed = new Date(value);
@@ -102,10 +101,28 @@ export default function LogsTable({ onFullScreen, isFullScreen }) {
 						</tr>
 					</thead>
 					<tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-600 dark:text-slate-300">
-						{logs.length === 0 ? (
+						{isLoading && logs.length === 0 ? (
+							<tr>
+								<td colSpan={4} className="px-4 py-8 text-center">
+									<div className="flex flex-col items-center justify-center text-slate-500 dark:text-slate-400">
+										<Loader2 className="h-6 w-6 animate-spin text-emerald-500 mb-2" />
+										<span className="text-sm">Establishing secure connection...</span>
+									</div>
+								</td>
+							</tr>
+						) : hasError && logs.length === 0 ? (
+							<tr>
+								<td colSpan={4} className="px-4 py-8 text-center text-sm text-red-500 dark:text-red-400">
+									<div className="flex flex-col items-center justify-center">
+										<AlertCircle className="h-6 w-6 mb-2" />
+										<span>Failed to establish connection. Retrying...</span>
+									</div>
+								</td>
+							</tr>
+						) : logs.length === 0 ? (
 							<tr>
 								<td colSpan={4} className="px-4 py-6 text-center text-sm text-slate-500 dark:text-slate-400">
-									{hasError ? "Listening for incoming connections..." : "Listening for incoming connections..."}
+									Listening for incoming events...
 								</td>
 							</tr>
 						) : (

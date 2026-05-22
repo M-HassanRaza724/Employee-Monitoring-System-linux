@@ -1,18 +1,14 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Outlet } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import Header from "../components/Header";
+import { fetchNotifications, markNotificationAsRead } from "../services/api";
 
 export default function MainLayout() {
-  // Notifications state (initialized with dummy data).
-  const [notifications, setNotifications] = useState([
-    { id: 1, text: "Unauthorized login attempt on bsmith_dev", time: "2m ago", isRead: false },
-    { id: 2, text: "High memory usage detected on jdoe_admin (98%)", time: "15m ago", isRead: false },
-    { id: 3, text: "USB Mass Storage connected on asmith_hr", time: "1h ago", isRead: false },
-    { id: 4, text: "Agent connection lost: mjohnson_sales", time: "3h ago", isRead: true }
-  ]);
+  const [notifications, setNotifications] = useState([]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [toastInfo, setToastInfo] = useState(null);
+  const previousNotificationCount = useRef(0);
 
   const handleGenerateReport = () => {
     setToastInfo({ message: "Initiating global system report...", type: "loading" });
@@ -25,32 +21,50 @@ export default function MainLayout() {
   };
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const newAlert = {
-        id: Date.now(),
-        text: "CRITICAL: Unauthorized access blocked on WIN-B3487GH",
-        time: "Just now",
-        isRead: false
-      };
-      
-      setNotifications(prev => [newAlert, ...prev]);
-      setToastInfo({ message: "New Alert: Unauthorized access blocked...", type: "alert" });
-      
-      setTimeout(() => {
-        setToastInfo(null);
-      }, 3000);
-    }, 5000);
+    let isMounted = true;
 
-    return () => clearTimeout(timer);
+    const getNotifications = async () => {
+      try {
+        const data = await fetchNotifications();
+        if (isMounted && Array.isArray(data)) {
+          const mapped = data.map(n => ({
+            id: n.id,
+            text: n.message || "Unknown alert",
+            time: n.timestamp ? new Date(n.timestamp + 'Z').toLocaleString() : "Just now",
+            isRead: n.isRead
+          }));
+          
+          setNotifications(mapped);
+
+          // If new notifications arrived, show a toast
+          if (mapped.length > previousNotificationCount.current && previousNotificationCount.current !== 0) {
+            setToastInfo({ message: "New system alert received.", type: "alert" });
+            setTimeout(() => {
+              if (isMounted) setToastInfo(null);
+            }, 3000);
+          }
+          previousNotificationCount.current = mapped.length;
+        }
+      } catch (error) {
+        console.error("Error fetching notifications:", error);
+      }
+    };
+
+    getNotifications();
+    const intervalId = setInterval(getNotifications, 5000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(intervalId);
+    };
   }, []);
 
   const markAsRead = async (id) => {
     // Optimistic UI update
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
 
-    // Attempt to inform backend (if endpoint exists)
     try {
-      await fetch(`/api/admin/notifications/${id}/read`, { method: "POST" });
+      await markNotificationAsRead(id);
     } catch (err) {
       // ignore failures — keep optimistic update
     }

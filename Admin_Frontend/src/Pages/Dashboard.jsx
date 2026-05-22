@@ -1,29 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Users, WifiOff, Wifi, AlertTriangle, X } from 'lucide-react';
-
-const stats = [
-  { label: "Total Users", value: "14", icon: Users, colorClass: "text-blue-400" },
-  { label: "Offline", value: "3", icon: WifiOff, colorClass: "text-slate-400" },
-  { label: "Online", value: "11", icon: Wifi, colorClass: "text-emerald-400" },
-  { label: "Flagged Processes", value: "2", icon: AlertTriangle, colorClass: "text-red-500" }
-];
-
-const dummySystems = [
-  { id: 1, username: "jdoe_admin", os: "Windows 11 Pro", status: "Online" },
-  { id: 2, username: "bsmith_dev", os: "Ubuntu 22.04 LTS", status: "Online" },
-  { id: 3, username: "asmith_hr", os: "Windows 10 Enterprise", status: "Offline" },
-  { id: 4, username: "mjohnson_sales", os: "macOS Sonoma", status: "Online" }
-];
-
-const globalFlaggedProcesses = [
-  { id: 1, username: "bsmith_dev", processName: "AnyDesk.exe", memoryUsage: "112 MB" },
-  { id: 2, username: "jdoe_admin", processName: "miner.exe", memoryUsage: "840 MB" },
-  { id: 3, username: "asmith_hr", processName: "unknown_script.ps1", memoryUsage: "14 MB" }
-];
+import { Users, WifiOff, Wifi, AlertTriangle, X, Loader2, AlertCircle } from 'lucide-react';
+import { fetchGlobalStats, fetchMonitoredAgents, fetchGlobalFlaggedProcesses, killProcess } from '../services/api';
 
 function SystemRow({ system, onClick }) {
-  const isOnline = system.status === "Online";
+  // Compute isOnline locally using the last_seen timestamp
+  const cutoff = new Date(Date.now() - 3 * 60000); // 3 minutes
+  const lastSeen = system.last_seen ? new Date(system.last_seen + 'Z') : new Date(0); // Assuming UTC from backend
+  const isOnline = lastSeen >= cutoff;
+  const statusStr = isOnline ? "Online" : "Offline";
 
   return (
     <div
@@ -31,13 +16,13 @@ function SystemRow({ system, onClick }) {
       className="flex items-center justify-between bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 rounded-lg p-4 mb-2 hover:bg-slate-100 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
     >
       <div className="flex-1 font-semibold text-slate-900 dark:text-slate-200">
-        {system.username}
+        {system.hostname || "Unknown Host"}
       </div>
       <div className="flex-1 text-slate-400 text-sm">
-        {system.os}
+        {system.ip_address || "Unknown IP"}
       </div>
       <div className="flex-1 flex items-center justify-end gap-2">
-        <span className="text-sm font-medium text-slate-600 dark:text-slate-300">{system.status}</span>
+        <span className="text-sm font-medium text-slate-600 dark:text-slate-300">{statusStr}</span>
         <span className="relative flex h-3 w-3">
           {isOnline && (
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -53,6 +38,94 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const [isFlaggedModalOpen, setIsFlaggedModalOpen] = useState(false);
 
+  const [globalStats, setGlobalStats] = useState(null);
+  const [agents, setAgents] = useState([]);
+  const [flaggedProcesses, setFlaggedProcesses] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
+  const [killingPid, setKillingPid] = useState(null);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchData = async () => {
+      try {
+        const [statsData, agentsData] = await Promise.all([
+          fetchGlobalStats(),
+          fetchMonitoredAgents()
+        ]);
+
+        if (isMounted) {
+          setGlobalStats(statsData);
+          setAgents(Array.isArray(agentsData) ? agentsData : []);
+          setHasError(false);
+          setIsLoading(false);
+        }
+      } catch (error) {
+        if (isMounted) {
+          setHasError(true);
+          setIsLoading(false);
+        }
+      }
+    };
+
+    fetchData();
+    const intervalId = setInterval(fetchData, 5000); // Poll dashboard data every 5 seconds
+
+    return () => {
+      isMounted = false;
+      clearInterval(intervalId);
+    };
+  }, []);
+
+  // Poll flagged processes only when the modal is actually open
+  useEffect(() => {
+    let isMounted = true;
+    let intervalId;
+
+    if (isFlaggedModalOpen) {
+      const getFlagged = async () => {
+        try {
+          const data = await fetchGlobalFlaggedProcesses();
+          if (isMounted) {
+            setFlaggedProcesses(Array.isArray(data) ? data : []);
+          }
+        } catch (e) {
+          // This endpoint is marked as a gap, it may 404 until implemented
+          if (isMounted) setFlaggedProcesses([]);
+        }
+      };
+
+      getFlagged();
+      intervalId = setInterval(getFlagged, 3000);
+    }
+
+    return () => {
+      isMounted = false;
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [isFlaggedModalOpen]);
+
+  const handleKillProcess = async (pid) => {
+    if (!pid) return;
+    try {
+      setKillingPid(pid);
+      await killProcess(pid);
+      setFlaggedProcesses((prev) => prev.filter((p) => p.pid !== pid));
+    } catch (error) {
+      console.error("Failed to kill global process", error);
+    } finally {
+      setKillingPid(null);
+    }
+  };
+
+  const statCards = [
+    { label: "Total Users", value: isLoading ? "..." : (hasError ? "Err" : (globalStats?.total_employees ?? 0)), icon: Users, colorClass: "text-blue-400" },
+    { label: "Offline", value: isLoading ? "..." : (hasError ? "Err" : (globalStats?.offline_count ?? 0)), icon: WifiOff, colorClass: "text-slate-400" },
+    { label: "Online", value: isLoading ? "..." : (hasError ? "Err" : (globalStats?.online_count ?? 0)), icon: Wifi, colorClass: "text-emerald-400" },
+    { label: "Flagged Processes", value: isLoading ? "..." : (hasError ? "Err" : (globalStats?.total_flagged_processes ?? 0)), icon: AlertTriangle, colorClass: "text-red-500" }
+  ];
+
   return (
     <div className="flex flex-col gap-8">
       {/* Page Title */}
@@ -63,7 +136,7 @@ export default function Dashboard() {
 
       {/* Stats Overview Row */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {stats.map((stat, idx) => {
+        {statCards.map((stat, idx) => {
           const Icon = stat.icon;
           const isFlagged = stat.label === "Flagged Processes";
           return (
@@ -79,8 +152,10 @@ export default function Dashboard() {
                 <span className="text-sm font-semibold uppercase tracking-wider text-slate-500">{stat.label}</span>
                 <Icon className={`h-5 w-5 ${stat.colorClass}`} />
               </div>
-              <div className={`text-4xl font-bold ${stat.colorClass}`}>
-                {stat.value}
+              <div className={`text-4xl font-bold flex items-center ${stat.colorClass}`}>
+                {isLoading && !hasError && <Loader2 className="mr-2 h-6 w-6 animate-spin" />}
+                {hasError && <AlertCircle className="mr-2 h-6 w-6 text-red-500" />}
+                {!isLoading && !hasError && stat.value}
               </div>
             </div>
           );
@@ -95,21 +170,33 @@ export default function Dashboard() {
         </div>
 
         <div className="flex flex-col">
-          {/* List Header (Optional but good for UX) */}
           <div className="flex items-center justify-between px-4 py-2 mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-            <div className="flex-1">Username</div>
-            <div className="flex-1">OS</div>
+            <div className="flex-1">Hostname</div>
+            <div className="flex-1">IP Address</div>
             <div className="flex-1 text-right">Status</div>
           </div>
 
-          {/* List Rows */}
-          {dummySystems.map((system) => (
-            <SystemRow
-              key={system.id}
-              system={system}
-              onClick={() => navigate('/employees', { state: { selectedUser: system.username } })}
-            />
-          ))}
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center p-8 text-slate-500">
+              <Loader2 className="h-8 w-8 animate-spin text-cyan-500 mb-2" />
+              <p>Scanning network for agents...</p>
+            </div>
+          ) : hasError ? (
+            <div className="flex flex-col items-center justify-center p-8 text-red-400">
+              <AlertCircle className="h-8 w-8 mb-2" />
+              <p>Failed to retrieve network status.</p>
+            </div>
+          ) : agents.length === 0 ? (
+            <div className="p-8 text-center text-slate-500">No agents are currently registered on the network.</div>
+          ) : (
+            agents.map((system) => (
+              <SystemRow
+                key={system.id}
+                system={system}
+                onClick={() => navigate('/employees', { state: { selectedUser: system.hostname || system.ip_address } })}
+              />
+            ))
+          )}
         </div>
       </div>
 
@@ -137,25 +224,38 @@ export default function Dashboard() {
               <table className="w-full text-left text-sm text-slate-400">
                 <thead className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <tr>
-                    <th className="px-4 py-3">Username</th>
+                    <th className="px-4 py-3">Agent</th>
                     <th className="px-4 py-3">Process Name</th>
                     <th className="px-4 py-3">Memory Usage</th>
                     <th className="px-4 py-3 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800/50">
-                  {globalFlaggedProcesses.map((proc) => (
-                    <tr key={proc.id} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/30">
-                      <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-900 dark:text-slate-300">{proc.username}</td>
-                      <td className="whitespace-nowrap px-4 py-3 text-red-600 dark:text-red-400 font-mono">{proc.processName}</td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-400">{proc.memoryUsage}</td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <button className="rounded-md border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-red-600 dark:text-red-400 transition-all hover:bg-red-100 dark:hover:bg-red-900/50 hover:text-red-700 dark:hover:text-red-200 hover:shadow-[0_0_10px_rgba(239,68,68,0.2)]">
-                          Kill Process
-                        </button>
+                  {flaggedProcesses.length === 0 ? (
+                    <tr>
+                      <td colSpan="4" className="px-4 py-6 text-center text-slate-500">
+                        {/* Note: The backend endpoint for flagged processes is pending implementation */}
+                        No globally flagged processes active at this time. (Awaiting backend support)
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    flaggedProcesses.map((proc) => (
+                      <tr key={proc.pid || proc.id} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/30">
+                        <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-900 dark:text-slate-300">{proc.username || proc.agent_id || "Unknown"}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-red-600 dark:text-red-400 font-mono">{proc.processName || proc.process_name}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-400">{proc.memoryUsage || proc.memory_usage || "Unknown"}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                          <button
+                            onClick={() => handleKillProcess(proc.pid || proc.id)}
+                            disabled={killingPid === (proc.pid || proc.id)}
+                            className="rounded-md border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-red-600 dark:text-red-400 transition-all hover:bg-red-100 dark:hover:bg-red-900/50 hover:text-red-700 dark:hover:text-red-200 hover:shadow-[0_0_10px_rgba(239,68,68,0.2)] disabled:opacity-50"
+                          >
+                            {killingPid === (proc.pid || proc.id) ? "Killing..." : "Kill Process"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
