@@ -120,8 +120,11 @@ class GlobalStatsResponse(BaseModel):
     total_flagged_processes: int
 
 class EmployeeStatResponse(BaseModel):
-    agent_id: int
+    agent_id: str
     hostname: str
     ip_address: str
     flagged_processes_count: int
     is_online: bool
+    
+class KillProcessRequest(BaseModel):
+    agent_id: str
