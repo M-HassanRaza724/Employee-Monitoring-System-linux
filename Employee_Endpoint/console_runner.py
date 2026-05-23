@@ -257,6 +257,21 @@ def main():
                         "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
                         "timestamp": cycle_start
                     })
+                    
+                    # Auto-Restart (Console Runner)
+                    exe_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifierUI.exe")
+                    py_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifier_ui.py")
+                    
+                    logger.info("[*] Attempting to auto-restart UI in the active user session...")
+                    if os.path.exists(exe_path):
+                        success = monitoring_core.launch_in_active_session(exe_path)
+                    else:
+                        success = monitoring_core.launch_in_active_session(sys.executable, f'"{py_path}"')
+                        
+                    if success:
+                        logger.info("[+] Successfully restarted notifier UI.")
+                    else:
+                        logger.error("[!] Failed to restart notifier UI.")
 
                 # 2. USB/Peripheral Drive detection
                 drives = monitoring_core.detect_current_drives()
