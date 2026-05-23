@@ -33,7 +33,7 @@ def main():
     # Put your .ico or .png file in the same folder as this script.
     # Change "custom_icon.ico" to the name of your file.
     # ---------------------------------------------------------
-    icon_filename = "custom_icon.ico"
+    icon_filename = "omniguard.ico"
     icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), icon_filename)
     
     try:

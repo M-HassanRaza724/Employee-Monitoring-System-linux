@@ -265,8 +265,18 @@ def main():
                     logger.info("[*] Attempting to auto-restart UI in the active user session...")
                     if os.path.exists(exe_path):
                         success = monitoring_core.launch_in_active_session(exe_path)
+                        if not success:
+                            # Developer Fallback: Since console_runner is run in Session 1, the breakout API will fail.
+                            import subprocess
+                            subprocess.Popen([exe_path])
+                            success = True
                     else:
                         success = monitoring_core.launch_in_active_session(sys.executable, f'"{py_path}"')
+                        if not success:
+                            # Developer Fallback for raw .py script
+                            import subprocess
+                            subprocess.Popen([sys.executable, py_path])
+                            success = True
                         
                     if success:
                         logger.info("[+] Successfully restarted notifier UI.")
