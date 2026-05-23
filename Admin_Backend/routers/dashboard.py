@@ -5,9 +5,16 @@ import schemas
 from database import get_db
 import os
 from datetime import datetime, timedelta, timezone
+import json
+from enums import LogEventType
+from sqlalchemy import desc
+from fastapi.responses import FileResponse 
+import report_gen
 
 # Prefix is /api/admin so it doesn't clash with /api/agent
 router = APIRouter(prefix="/api/admin", tags=["Admin Dashboard"])
+
+
 
 @router.get("/agents", response_model=list[schemas.AgentResponse])
 def get_all_agents(db: Session = Depends(get_db)):
@@ -15,7 +22,7 @@ def get_all_agents(db: Session = Depends(get_db)):
     return db.query(Agent).all()
 
 @router.get("/logs/{agent_id}", response_model=list[schemas.LogResponse])
-def get_agent_logs(agent_id: int, db: Session = Depends(get_db)):
+def get_agent_logs(agent_id: str, db: Session = Depends(get_db)):
     """Fetches all logs for a specific agent, sorted by newest first."""
     logs = db.query(Log).filter(Log.agent_id == agent_id).order_by(Log.timestamp.desc()).all()
     return logs
@@ -38,7 +45,7 @@ def issue_command(cmd_data: schemas.CommandCreate, db: Session = Depends(get_db)
     return db_cmd
 
 @router.get("/screenshots/{agent_id}")
-def get_agent_screenshots(agent_id: int):
+def get_agent_screenshots(agent_id: str):
     """Returns a list of image URLs for a specific agent's screenshots."""
     directory = "uploads/screenshots"
     
@@ -87,7 +94,7 @@ def get_global_stats(db: Session = Depends(get_db)):
 
 
 @router.get("/stats/{agent_id}", response_model=schemas.EmployeeStatResponse)
-def get_employee_stats(agent_id: int, db: Session = Depends(get_db)):
+def get_employee_stats(agent_id: str, db: Session = Depends(get_db)):
     """API 2: Returns specific metrics for a single employee's detail page."""
     
     agent = db.query(Agent).filter(Agent.id == agent_id).first()
@@ -116,3 +123,79 @@ def get_employee_stats(agent_id: int, db: Session = Depends(get_db)):
         "flagged_processes_count": flagged_count,
         "is_online": is_online
     }
+    
+@router.get("/processes/flagged")
+def get_flagged_processes(db: Session = Depends(get_db)):
+    flagged = db.query(Log).filter(
+        Log.event_type == LogEventType.FLAGGED_PROCESS
+    ).order_by(desc(Log.timestamp)).all()
+    
+    return flagged
+
+
+@router.get("/processes/{agent_id}")
+def get_latest_processes(agent_id: str, db: Session = Depends(get_db)):
+    latest_snapshot = db.query(Log).filter(
+        Log.agent_id == agent_id,
+        Log.event_type == LogEventType.PROCESS_SNAPSHOT
+    ).order_by(desc(Log.timestamp)).first()
+    
+    if not latest_snapshot:
+        return {"processes": []}
+        
+    try:
+        # Assuming the endpoint uploaded the processes as a JSON string
+        return {"processes": json.loads(latest_snapshot.event_data)}
+    except json.JSONDecodeError:
+        return {"processes": [], "error": "Could not parse process data"}
+
+@router.post("/processes/{pid}/kill")
+def kill_process(pid: int, payload: schemas.KillProcessRequest, db: Session = Depends(get_db)):
+    # Queue a native Windows taskkill command for the agent
+    kill_cmd = Command(
+        agent_id=payload.agent_id,
+        command_string=f"taskkill /F /PID {pid}",
+        status="Pending"
+    )
+    db.add(kill_cmd)
+    db.commit()
+    db.refresh(kill_cmd)
+    
+    return {"status": "success", "message": f"Kill command for PID {pid} queued."}
+
+
+
+@router.post("/screenshot/{agent_id}")
+def request_screenshot(agent_id: str, db: Session = Depends(get_db)):
+    # The endpoint network_client.py should be programmed to recognize 
+    # the word "screenshot" as a trigger to capture and upload an image
+    screenshot_cmd = Command(
+        agent_id=agent_id,
+        command_string="screenshot",
+        status="Pending"
+    )
+    db.add(screenshot_cmd)
+    db.commit()
+    
+    return {"status": "success", "message": "Screenshot command queued. Waiting for agent beacon."}
+
+
+
+@router.get("/report/{agent_id}") # Note: Changed from POST to GET so the browser can easily download it
+def download_agent_report(agent_id: str, db: Session = Depends(get_db)):
+    """Generates a PDF report and streams it directly to the frontend for download."""
+    try:
+        # 1. Generate the PDF and get the file path
+        pdf_path = report_gen.generate_agent_report(agent_id, db)
+        
+        # 2. Return the file as a downloadable attachment
+        return FileResponse(
+            path=pdf_path, 
+            media_type="application/pdf",
+            filename=f"Security_Report_{agent_id[:8]}.pdf"
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        print(f"Error generating report: {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate PDF report")
