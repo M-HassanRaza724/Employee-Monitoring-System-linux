@@ -366,7 +366,7 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                 if screenshot_data.get("status") == "success":
                     file_path = screenshot_data.get("file_path")
                     if file_path and os.path.exists(file_path):
-                        upload_success = self.courier.upload_screenshot(self.agent_id, file_path)
+                        upload_success = self.courier.upload_screenshot(self.agent_id, file_path, self.jwt_token)
                         try:
                             os.remove(file_path)
                         except Exception as err:
@@ -380,7 +380,8 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                         success = self.courier.upload_log(
                             agent_id=self.agent_id,
                             event_type=log["event_type"],
-                            event_data=log["event_data"]
+                            event_data=log["event_data"],
+                            token=self.jwt_token
                         )
                         if success:
                             successfully_sent.append(log["id"])
@@ -389,8 +390,8 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                         local_storage.purge_transmitted_logs(successfully_sent)
 
                 # E. Beacon heartbeats and Remote Command processing
-                self.courier.send_beacon(self.agent_id)
-                commands = self.courier.get_pending_commands(self.agent_id)
+                self.courier.send_beacon(self.agent_id, self.jwt_token)
+                commands = self.courier.get_pending_commands(self.agent_id, self.jwt_token)
 
                 if commands:
                     for cmd in commands:
@@ -401,18 +402,23 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                         if cmd_string.lower().startswith("kill "):
                             try:
                                 pid_to_kill = int(cmd_string.split(" ", 1)[1].strip())
-                                success, msg = monitoring_core.kill_process(pid_to_kill)
+                                kill_result = monitoring_core.kill_process(pid_to_kill)
+                                if isinstance(kill_result, tuple):
+                                    success, msg = kill_result
+                                else:
+                                    success = bool(kill_result)
+                                    msg = ""
                                 
                                 result_dict = {
                                     "output": f"Win32 TerminateProcess on PID {pid_to_kill} succeeded." if success else "",
-                                    "error": "" if success else f"Win32 TerminateProcess failed. Reason: {msg}",
+                                    "error": "" if success else f"Win32 TerminateProcess failed. Reason: {msg or 'Unknown error'}",
                                     "exit_code": 0 if success else -3,
                                     "execution_time_ms": 0,
                                     "cwd": self.shell.current_directory,
                                     "blocked": False,
                                     "blocked_reason": None
                                 }
-                                self.courier.submit_command_result(cmd_id, result_dict)
+                                self.courier.submit_command_result(cmd_id, result_dict, self.jwt_token)
                             except Exception as err:
                                 self.courier.submit_command_result(cmd_id, {
                                     "output": "",
@@ -421,10 +427,10 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                                     "execution_time_ms": 0,
                                     "cwd": self.shell.current_directory,
                                     "blocked": False
-                                })
+                                }, self.jwt_token)
                         else:
                             result_dict = self.shell.execute(cmd_string)
-                            self.courier.submit_command_result(cmd_id, result_dict)
+                            self.courier.submit_command_result(cmd_id, result_dict, self.jwt_token)
 
             except StaleIdentityError as exc:
                 self.logger.warning(

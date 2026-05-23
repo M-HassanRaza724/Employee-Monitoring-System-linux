@@ -230,16 +230,17 @@ class EndpointCourier:
             logger.error("[Courier] register_agent failed: %s", exc)
             return None
 
-    def upload_log(self, agent_id: str, event_type: str, event_data: str) -> bool:
+    def upload_log(self, agent_id: str, event_type: str, event_data: str, token: str) -> bool:
         """Synchronously upload a pre-formed single telemetry event log."""
         url = f"{self.base_url}/api/agent/upload/logs/{agent_id}"
         payload = {
             "event_type": event_type,
             "event_data": event_data
         }
+        headers = {"Authorization": f"Bearer {token}"}
         logger.info("[Courier] Uploading log (Type: %s) to: %s", event_type, url)
         try:
-            response = requests.post(url, json=payload, timeout=10)
+            response = requests.post(url, json=payload, headers=headers, timeout=10)
             logger.info("[Courier] Upload Log Response Status: %d", response.status_code)
             if response.status_code == 404:
                 raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
@@ -248,15 +249,16 @@ class EndpointCourier:
             logger.error("[Courier] upload_log failed: %s", exc)
             return False
 
-    def upload_screenshot(self, agent_id: str, file_path: str) -> bool:
+    def upload_screenshot(self, agent_id: str, file_path: str, token: str) -> bool:
         """Synchronously upload a screen capture tmp file via multipart/form-data."""
         url = f"{self.base_url}/api/agent/upload/screenshot/{agent_id}"
         filename = os.path.basename(file_path)
+        headers = {"Authorization": f"Bearer {token}"}
         logger.info("[Courier] Uploading screenshot file: %s to %s", filename, url)
         try:
             with open(file_path, "rb") as fh:
                 files = {"file": (filename, fh, "image/jpeg")}
-                response = requests.post(url, files=files, timeout=20)
+                response = requests.post(url, files=files, headers=headers, timeout=20)
             logger.info("[Courier] Screenshot Upload Response Status: %d", response.status_code)
             if response.status_code == 404:
                 raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
@@ -265,13 +267,14 @@ class EndpointCourier:
             logger.error("[Courier] upload_screenshot failed: %s", exc)
             return False
 
-    def get_pending_commands(self, agent_id: str) -> list[dict]:
+    def get_pending_commands(self, agent_id: str, token: str) -> list[dict]:
         """GET all pending remote control commands from backend queue."""
         url = f"{self.base_url}/api/remote-commands/pending"
         params = {"agent_id": agent_id}
+        headers = {"Authorization": f"Bearer {token}"}
         logger.info("[Courier] Polling pending commands from: %s", url)
         try:
-            response = requests.get(url, params=params, timeout=10)
+            response = requests.get(url, params=params, headers=headers, timeout=10)
             logger.info("[Courier] Poll Commands Response Status: %d", response.status_code)
             if response.status_code == 404:
                 raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
@@ -281,12 +284,13 @@ class EndpointCourier:
             logger.error("[Courier] get_pending_commands failed: %s", exc)
             return []
 
-    def submit_command_result(self, command_id: int, result: dict) -> bool:
+    def submit_command_result(self, command_id: int, result: dict, token: str) -> bool:
         """PATCH a command's structured execution result back to control endpoint."""
         url = f"{self.base_url}/api/remote-commands/{command_id}/result"
+        headers = {"Authorization": f"Bearer {token}"}
         logger.info("[Courier] Patching command %d result to: %s", command_id, url)
         try:
-            response = requests.patch(url, json=result, timeout=10)
+            response = requests.patch(url, json=result, headers=headers, timeout=10)
             logger.info("[Courier] Submit Result Response Status: %d", response.status_code)
             if response.status_code == 404:
                 raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
@@ -295,12 +299,13 @@ class EndpointCourier:
             logger.error("[Courier] submit_command_result failed: %s", exc)
             return False
 
-    def send_beacon(self, agent_id: str) -> list[dict]:
+    def send_beacon(self, agent_id: str, token: str) -> list[dict]:
         """POST heartbeat to update last_seen and get standard commands."""
         url = f"{self.base_url}/api/agent/beacon/{agent_id}"
+        headers = {"Authorization": f"Bearer {token}"}
         logger.info("[Courier] Sending active beacon heartbeat to: %s", url)
         try:
-            response = requests.post(url, timeout=10)
+            response = requests.post(url, headers=headers, timeout=10)
             logger.info("[Courier] Heartbeat Response Status: %d", response.status_code)
             if response.status_code == 404:
                 raise StaleIdentityError("Stale or untrusted agent identity (HTTP 404)")
@@ -309,3 +314,22 @@ class EndpointCourier:
         except requests.exceptions.RequestException as exc:
             logger.error("[Courier] send_beacon heartbeat failed: %s", exc)
             return []
+
+    def send_command_result(self, token: str, signature: str, result_payload: dict) -> bool:
+        """Send the result of an executed command back to the admin backend."""
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "X-TPM-Signature": signature
+        }
+        try:
+            response = requests.post(
+                f"{self.base_url}/api/agent/command/result",
+                json=result_payload,
+                headers=headers,
+                timeout=10,
+            )
+            response.raise_for_status()
+            return True
+        except requests.exceptions.RequestException as exc:
+            logger.error(f"[Courier] Failed to send command result: {exc}")
+            return False
