@@ -16,11 +16,11 @@ export default function EmployeeScreen() {
   const renderFullScreenComponent = () => {
     switch (fullScreenView) {
       case 'processes':
-        return <ActiveProcesses isFullScreen={true} />;
+        return <ActiveProcesses agentId={agentId} isFullScreen={true} />;
       case 'terminal':
         return <CommandTerminal isFullScreen={true} />;
       case 'logs':
-        return <LogsTable isFullScreen={true} />;
+        return <LogsTable agentId={agentId} isFullScreen={true} />;
       default:
         return null;
     }
@@ -31,7 +31,7 @@ export default function EmployeeScreen() {
       <div className="flex flex-col gap-8">
         {/* Top Section */}
         <section className="flex flex-col gap-5">
-          <SystemOverview systemName={initialUser} />
+          <SystemOverview systemName={initialUser} agentId={agentId} />
 
           {/* Action Buttons */}
           <div className="flex items-center gap-4">

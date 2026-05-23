@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 import models, schemas
@@ -9,6 +9,10 @@ import time
 from enums import NotificationType
 from sqlalchemy import or_, and_
 from typing import List
+import json
+import asyncio
+from typing import List
+from typing import Union, Any
 
 router = APIRouter(prefix="/api/agent", tags=["Agent Operations"])
 
@@ -145,21 +149,47 @@ def agent_beacon(agent_id: str, db: Session = Depends(get_db)):
     db.commit()
     return commands
 
+
 @router.post("/upload/logs/{agent_id}")
-def upload_logs(agent_id: str, log_data: schemas.LogCreate, db: Session = Depends(get_db)):
-    """Agent dumps keystrokes, process lists, or USB events here."""
-    # 1. Verify the agent actually exists in the database
+async def upload_logs(agent_id: str, log_data: schemas.LogCreate, db: Session = Depends(get_db)):
+    # Verify Agent
     agent = db.query(models.Agent).filter(models.Agent.id == agent_id).first()
     if not agent:
-        raise HTTPException(
-            status_code=404, 
-            detail="Agent identity unverified. Registration required."
-        )
-        
-    db_log = models.Log(agent_id=agent_id, **log_data.model_dump())
+        raise HTTPException(status_code=404, detail="Agent not found.")
+
+    # 1. Clean the Event Type
+    clean_event_type = str(log_data.event_type).replace('LogEventType.', '')
+
+    # 2. Normalize event_data to a string for DB storage
+    raw_data = log_data.event_data
+    if isinstance(raw_data, (dict, list)):
+        # Python object → serialize to JSON string
+        clean_event_data = json.dumps(raw_data)
+    elif isinstance(raw_data, str):
+        # Already a string — validate it's proper JSON if it looks like JSON,
+        # otherwise store as-is. This prevents double-serialization.
+        stripped = raw_data.strip()
+        if stripped.startswith(('{', '[')):
+            try:
+                parsed = json.loads(stripped)
+                clean_event_data = json.dumps(parsed)  # Normalize formatting
+            except json.JSONDecodeError:
+                clean_event_data = raw_data  # Store as plain string
+        else:
+            clean_event_data = raw_data
+    else:
+        clean_event_data = json.dumps(raw_data) if raw_data is not None else "{}"
+
+    # 3. Insert
+    db_log = models.Log(
+        agent_id=agent_id,
+        event_type=clean_event_type,
+        event_data=clean_event_data
+    )
     db.add(db_log)
     db.commit()
-    return {"status": "success", "message": "Logs secured."}
+
+    return {"status": "success"}
 
 
 @router.post("/upload/screenshot/{agent_id}")

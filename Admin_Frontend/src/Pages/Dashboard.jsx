@@ -4,10 +4,16 @@ import { Users, WifiOff, Wifi, AlertTriangle, X, Loader2, AlertCircle } from 'lu
 import { fetchGlobalStats, fetchMonitoredAgents, fetchGlobalFlaggedProcesses, killProcess } from '../services/api';
 
 function SystemRow({ system, onClick }) {
-  // Compute isOnline locally using the last_seen timestamp
-  const cutoff = new Date(Date.now() - 3 * 60000); // 3 minutes
-  const lastSeen = system.last_seen ? new Date(system.last_seen + 'Z') : new Date(0); // Assuming UTC from backend
-  const isOnline = lastSeen >= cutoff;
+  // last_seen comes from the API as a naive ISO string (SQLite stores without tz).
+  // We append 'Z' so the browser interprets it as UTC, not local time.
+  const cutoff = new Date(Date.now() - 3 * 60 * 1000); // 3 minutes ago
+  let isOnline = false;
+  if (system.last_seen) {
+    const raw = system.last_seen;
+    const normalized = /[Zz]|[+-]\d{2}:\d{2}$/.test(raw) ? raw : raw + 'Z';
+    const lastSeenDate = new Date(normalized);
+    isOnline = !Number.isNaN(lastSeenDate.getTime()) && lastSeenDate >= cutoff;
+  }
   const statusStr = isOnline ? "Online" : "Offline";
 
   return (
@@ -18,11 +24,13 @@ function SystemRow({ system, onClick }) {
       <div className="flex-1 font-semibold text-slate-900 dark:text-slate-200">
         {system.hostname || "Unknown Host"}
       </div>
-      <div className="flex-1 text-slate-400 text-sm">
-        {system.ip_address || "Unknown IP"}
+      <div className="flex-1 text-slate-400 dark:text-slate-500 text-sm font-mono">
+        {system.ip_address || "—"}
       </div>
       <div className="flex-1 flex items-center justify-end gap-2">
-        <span className="text-sm font-medium text-slate-600 dark:text-slate-300">{statusStr}</span>
+        <span className={`text-sm font-medium ${isOnline ? 'text-emerald-500' : 'text-slate-400 dark:text-slate-500'}`}>
+          {statusStr}
+        </span>
         <span className="relative flex h-3 w-3">
           {isOnline && (
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>

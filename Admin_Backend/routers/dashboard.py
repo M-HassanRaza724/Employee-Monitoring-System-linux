@@ -11,6 +11,19 @@ from sqlalchemy import desc
 from fastapi.responses import FileResponse 
 import report_gen
 
+
+def _as_utc(value):
+    if not value:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _is_recent(last_seen, cutoff_time):
+    candidate = _as_utc(last_seen)
+    return bool(candidate and candidate >= cutoff_time)
+
 # Prefix is /api/admin so it doesn't clash with /api/agent
 router = APIRouter(prefix="/api/admin", tags=["Admin Dashboard"])
 
@@ -77,13 +90,13 @@ def get_global_stats(db: Session = Depends(get_db)):
     total_agents = db.query(Agent).count()
     
     # 2. Online Agents (last_seen is newer than the cutoff time)
-    online_count = db.query(Agent).filter(Agent.last_seen >= cutoff_time).count()
+    online_count = sum(1 for agent in db.query(Agent).all() if _is_recent(agent.last_seen, cutoff_time))
     
     # 3. Offline Agents
     offline_count = total_agents - online_count
     
     # 4. Total Flagged Processes across ALL agents
-    flagged_count = db.query(Log).filter(Log.event_type == "Flagged_Process").count()
+    flagged_count = db.query(Log).filter(Log.event_type == LogEventType.FLAGGED_PROCESS).count()
     
     return {
         "total_employees": total_agents,
@@ -105,15 +118,12 @@ def get_employee_stats(agent_id: str, db: Session = Depends(get_db)):
     cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=3)
     
     # Safety check in case last_seen is null on brand new agents
-    if agent.last_seen and agent.last_seen.replace(tzinfo=timezone.utc) >= cutoff_time:
-        is_online = True
-    else:
-        is_online = False
+    is_online = _is_recent(agent.last_seen, cutoff_time)
 
     # Count how many flagged processes belong specifically to THIS agent
     flagged_count = db.query(Log).filter(
         Log.agent_id == agent_id,
-        Log.event_type == "Flagged_Process"
+        Log.event_type == LogEventType.FLAGGED_PROCESS
     ).count()
     
     return {

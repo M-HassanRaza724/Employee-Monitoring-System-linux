@@ -1,143 +1,162 @@
+import React, { useState, useEffect, useRef } from "react";
 import { Maximize2, Loader2 } from "lucide-react";
-import { useState, useEffect, useRef } from "react";
 import { issueRemoteCommand, fetchCommandHistory } from "../services/api";
 
-
 export default function CommandTerminal({ agentId, onFullScreen, isFullScreen }) {
-	const [input, setInput] = useState("");
-	const [history, setHistory] = useState([
-		"System initialized. Secure connection established.",
-		"Waiting for remote commands..."
-	]);
-	const [isSubmitting, setIsSubmitting] = useState(false);
-	// agentId is supplied by parent route
-	const terminalEndRef = useRef(null);
+    const [input, setInput] = useState("");
+    const [history, setHistory] = useState([
+        "System initialized. Secure connection established.",
+        "Waiting for remote commands..."
+    ]);
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
-	// Auto-scroll to bottom when history updates
-	useEffect(() => {
-		if (terminalEndRef.current) {
-			terminalEndRef.current.scrollIntoView({ behavior: "smooth" });
-		}
-	}, [history]);
+    // Refs for smart localized scrolling
+    const scrollContainerRef = useRef(null);
+    const isScrolledUp = useRef(false);
 
-	useEffect(() => {
-		let isMounted = true;
+    // Smart scroll handler: Restricts tracking to just the terminal div
+    const handleScroll = (e) => {
+        const { scrollTop, scrollHeight, clientHeight } = e.target;
+        // If user is within 50px of the bottom, they are considered "at the bottom"
+        const isNearBottom = scrollHeight - scrollTop - clientHeight < 50;
+        isScrolledUp.current = !isNearBottom;
+    };
 
-		const getHistory = async () => {
-			if (!agentId) return;
-			try {
-				const response = await fetchCommandHistory({ agent_id: agentId });
-				if (isMounted && response?.commands) {
-					// Backend returns descending (newest first). We need ascending (oldest first) for terminal
-					const sortedCmds = response.commands.slice().reverse();
-					
-					const newHistory = [
-						"System initialized. Secure connection established.",
-						"Waiting for remote commands..."
-					];
-					
-					sortedCmds.forEach(cmd => {
-						newHistory.push(`> ${cmd.command_string}`);
-						
-						if (cmd.status === "pending" || cmd.status === "executing") {
-							newHistory.push(`Execution pending...`);
-						} else if (cmd.status === "completed") {
-							if (cmd.output) {
-								const lines = cmd.output.split('\n');
-								lines.forEach(l => {
-									// Ignore empty trailing lines
-									if (l.trim() !== "") newHistory.push(l);
-								});
-							} else {
-								newHistory.push(`[Command completed successfully]`);
-							}
-						} else if (cmd.status === "failed") {
-							newHistory.push(`[FAILED] ${cmd.error || "Unknown error"}`);
-						} else if (cmd.status === "blocked") {
-							newHistory.push(`[BLOCKED] ${cmd.blocked_reason || "Action not permitted"}`);
-						}
-					});
-					
-					setHistory(newHistory);
-				}
-			} catch (error) {
-				console.error("Failed to fetch command history", error);
-			}
-		};
+    // Auto-scroll effect: Only scrolls the terminal, NEVER the whole window
+    useEffect(() => {
+        if (!isScrolledUp.current && scrollContainerRef.current) {
+            // FIX: Using container.scrollTo() prevents the entire browser page from jumping!
+            scrollContainerRef.current.scrollTo({
+                top: scrollContainerRef.current.scrollHeight,
+                behavior: "smooth"
+            });
+        }
+    }, [history]);
 
-		getHistory();
-		const intervalId = setInterval(getHistory, 2000);
+    // Fetch command history
+    useEffect(() => {
+        let isMounted = true;
 
-		return () => {
-			isMounted = false;
-			clearInterval(intervalId);
-		};
-	}, [agentId]);
+        const getHistory = async () => {
+            if (!agentId) return;
+            try {
+                const response = await fetchCommandHistory({ agent_id: agentId });
+                if (isMounted && response?.commands) {
+                    const sortedCmds = response.commands.slice().reverse();
+                    
+                    const newHistory = [
+                        "System initialized. Secure connection established.",
+                        "Waiting for remote commands..."
+                    ];
 
-	const handleKeyDown = async (e) => {
-		if (e.key === "Enter" && input.trim() !== "" && !isSubmitting) {
-			const cmd = input.trim();
-			setInput("");
-			if (!agentId) return;
-			setIsSubmitting(true);
-			
-			// Optimistic UI update
-			setHistory((prev) => [...prev, `> ${cmd}`, `Command '${cmd}' issued. Waiting for agent...`]);
-			
-			try {
-				await issueRemoteCommand(agentId, cmd);
-			} catch (error) {
-				setHistory((prev) => [...prev, `[SYSTEM ERROR] Failed to deliver command.`]);
-			} finally {
-				setIsSubmitting(false);
-			}
-		}
-	};
+                    sortedCmds.forEach(cmd => {
+                        newHistory.push(`> ${cmd.command_string}`);
+                        if (cmd.output) newHistory.push(cmd.output);
+                        if (cmd.error) newHistory.push(`[SYSTEM ERROR] ${cmd.error}`);
+                        if (cmd.blocked) newHistory.push(`[BLOCKED] ${cmd.blocked_reason || "Command blocked by security policy"}`);
+                        if (cmd.status === "failed" || cmd.status === "Failed") newHistory.push(`[FAILED] Command execution failed.`);
+                    });
 
-	return (
-		<section className={`flex flex-col ${isFullScreen ? 'h-full' : 'h-[400px]'} rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] shadow-[0_0_40px_rgba(15,23,42,0.55)] overflow-hidden`}>
-			<div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 px-6 py-4 shrink-0">
-				<div>
-					<p className="text-xs font-semibold uppercase tracking-[0.35em] text-slate-500 dark:text-slate-400">Remote Shell</p>
-					<h2 className="mt-2 text-xl font-semibold text-slate-900 dark:text-slate-100">Command Terminal</h2>
-				</div>
-				{!isFullScreen && (
-					<button
-						className="text-red-500 hover:text-red-400 transition-colors"
-						title="Full Screen"
-						aria-label="Full Screen"
-						onClick={onFullScreen}
-					>
-						<Maximize2 className="h-5 w-5" />
-					</button>
-				)}
-			</div>
+                    setHistory(newHistory);
+                }
+            } catch (error) {
+                console.error("Failed to fetch command history:", error);
+            }
+        };
 
-			<div className="flex-1 flex flex-col bg-slate-950 dark:bg-black p-4 font-mono text-sm text-emerald-500 overflow-y-auto [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-emerald-900/50">
-				<div className="flex-1 flex flex-col justify-end space-y-1">
-					{history.map((line, idx) => (
-						<div key={idx} className={`${line.startsWith('>') ? 'text-emerald-300' : 'text-emerald-500/80'} ${line.startsWith('[FAILED]') || line.startsWith('[SYSTEM ERROR]') ? 'text-red-400' : ''} ${line.startsWith('[BLOCKED]') ? 'text-yellow-400' : ''} whitespace-pre-wrap`}>
-							{line}
-						</div>
-					))}
-					<div ref={terminalEndRef} />
-				</div>
-				<div className="mt-2 flex items-center gap-2 text-emerald-400">
-					<span>{'>'}</span>
-					<input
-						type="text"
-						value={input}
-						onChange={(e) => setInput(e.target.value)}
-						onKeyDown={handleKeyDown}
-						disabled={isSubmitting}
-						className="flex-1 bg-transparent outline-none focus:ring-0 text-emerald-400 caret-emerald-400 placeholder:text-emerald-800 disabled:opacity-50"
-						placeholder={isSubmitting ? "Executing..." : "Enter command..."}
-						spellCheck="false"
-						autoComplete="off"
-					/>
-					{isSubmitting && <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />}
-				</div>
-			</div>
-		</section>
-	);
+        getHistory();
+        const interval = setInterval(getHistory, 5000);
+
+        return () => {
+            isMounted = false;
+            clearInterval(interval);
+        };
+    }, [agentId]);
+
+    // Handle typing and sending new commands
+    const handleKeyDown = async (e) => {
+        if (e.key === "Enter" && input.trim()) {
+            const cmdString = input.trim();
+            setInput("");
+            setIsSubmitting(true);
+
+            // Optimistically add to UI immediately and force scroll to bottom
+            setHistory(prev => [...prev, `> ${cmdString}`]);
+            isScrolledUp.current = false; 
+
+            try {
+                await issueRemoteCommand({
+                    agent_id: agentId,
+                    command_string: cmdString
+                });
+            } catch (error) {
+                setHistory(prev => [...prev, `[SYSTEM ERROR] Failed to send command: ${error.message}`]);
+            } finally {
+                setIsSubmitting(false);
+            }
+        }
+    };
+
+    return (
+        <div className={`flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden ${isFullScreen ? 'h-full' : 'h-[400px]'}`}>
+            
+            {/* Terminal Header */}
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 py-3 bg-slate-50 dark:bg-slate-900/50 shrink-0">
+                <div className="flex items-center gap-2">
+                    <div className="flex space-x-1.5">
+                        <div className="h-3 w-3 rounded-full bg-red-500/80"></div>
+                        <div className="h-3 w-3 rounded-full bg-yellow-500/80"></div>
+                        <div className="h-3 w-3 rounded-full bg-green-500/80"></div>
+                    </div>
+                    <h3 className="ml-2 font-semibold text-slate-800 dark:text-slate-200">Remote Shell</h3>
+                </div>
+                {!isFullScreen && onFullScreen && (
+                    <button onClick={() => onFullScreen('terminal')} className="text-slate-400 hover:text-slate-200 transition-colors">
+                        <Maximize2 className="h-4 w-4" />
+                    </button>
+                )}
+            </div>
+
+            {/* Terminal Body */}
+            <div 
+                ref={scrollContainerRef}
+                onScroll={handleScroll}
+                className="flex-1 flex flex-col bg-slate-950 dark:bg-black p-4 font-mono text-sm text-emerald-500 overflow-y-auto [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-emerald-900/50"
+            >
+                {/* History Output Area */}
+                <div className="flex-1 flex flex-col justify-end space-y-1 pb-2">
+                    {history.map((line, idx) => {
+                        let textColorClass = "text-emerald-500/80"; 
+                        
+                        if (line.startsWith(">")) textColorClass = "text-emerald-300 font-bold";
+                        else if (line.startsWith("[FAILED]") || line.startsWith("[SYSTEM ERROR]")) textColorClass = "text-red-400";
+                        else if (line.startsWith("[BLOCKED]")) textColorClass = "text-yellow-400";
+                        
+                        return (
+                            <div key={idx} className={`${textColorClass} whitespace-pre-wrap break-words`}>
+                                {line}
+                            </div>
+                        );
+                    })}
+                </div>
+                
+                {/* Input Field */}
+                <div className="mt-2 flex items-center gap-2 text-emerald-400 shrink-0">
+                    <span className="font-bold">{'>'}</span>
+                    <input
+                        type="text"
+                        value={input}
+                        onChange={(e) => setInput(e.target.value)}
+                        onKeyDown={handleKeyDown}
+                        disabled={isSubmitting || !agentId}
+                        className="flex-1 bg-transparent outline-none border-none text-emerald-300 placeholder-emerald-800/50 focus:ring-0"
+                        placeholder={!agentId ? "No agent selected..." : "Enter command..."}
+                        autoComplete="off"
+                        spellCheck="false"
+                    />
+                    {isSubmitting && <Loader2 className="h-4 w-4 animate-spin text-emerald-500/50" />}
+                </div>
+            </div>
+        </div>
+    );
 }

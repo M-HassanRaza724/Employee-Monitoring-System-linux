@@ -2,6 +2,7 @@ from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
 from enums import LogEventType, CommandStatus, RemoteCommandStatus, NotificationType
+from typing import Any
 
 class HardwareHashes(BaseModel):
     hash_mb: str
@@ -20,13 +21,20 @@ class AgentRegister(BaseModel):
 class AgentResponse(BaseModel):
     id: str  
     hostname: str
+    ip_address: Optional[str] = None
+    last_seen: Optional[datetime] = None
 
     class Config:
         from_attributes = True
 
 class LogCreate(BaseModel):
-    event_type: LogEventType
-    event_data: str
+    event_type: str
+    event_data: Any  
+    timestamp: Optional[float] = None
+    agent_id: Optional[str] = None
+    
+    class Config:
+        extra = 'ignore'
     
 class LogResponse(BaseModel):
     id: int

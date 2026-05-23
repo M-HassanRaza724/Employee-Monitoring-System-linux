@@ -1,149 +1,250 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Maximize2, Loader2, AlertCircle } from "lucide-react";
-import { fetchAgentProcesses, killProcess } from "../services/api";
+import { fetchAgentLogs, killProcess } from "../services/api";
 
-function ProcessRow({ app, onKill, isKilling }) {
-	return (
-		<tr className="transition hover:bg-slate-50 dark:hover:bg-slate-800/30">
-			<td className="px-4 py-3 text-slate-900 dark:text-slate-100">{app.name || app.processName || app.process_name}</td>
-			<td className="px-4 py-3 text-slate-600 dark:text-slate-400">{app.pid}</td>
-			<td className="px-4 py-3 text-slate-600 dark:text-slate-400">{app.memUsage || app.memoryUsage || app.memory_usage || "Unknown"}</td>
-			<td className="px-4 py-3">
-				<button
-					type="button"
-					onClick={() => onKill(app.pid)}
-					disabled={isKilling}
-					className="rounded-md border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-red-600 dark:text-red-400 transition hover:bg-red-100 dark:hover:bg-red-900/50 hover:text-red-700 dark:hover:text-red-200 hover:shadow-[0_0_18px_rgba(239,68,68,0.35)] disabled:opacity-50 disabled:cursor-not-allowed"
-				>
-					{isKilling ? "KILLING..." : "KILL PROCESS"}
-				</button>
-			</td>
-		</tr>
-	);
+function parseEventData(eventData) {
+    if (!eventData) return null;
+    if (typeof eventData !== 'string') return eventData;
+    try {
+        return JSON.parse(eventData);
+    } catch (e) {
+        return { raw: eventData };
+    }
 }
 
 export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen }) {
-	const [processes, setProcesses] = useState([]);
-	const [isLoading, setIsLoading] = useState(true);
-	const [hasError, setHasError] = useState(false);
-	const [killingPid, setKillingPid] = useState(null);
-	// agentId is passed as prop from parent route
+    const [processes, setProcesses] = useState([]);
+    const [flaggedLogs, setFlaggedLogs] = useState([]);
+    const [isLoading, setIsLoading] = useState(true);
+    const [hasError, setHasError] = useState(false);
+    const [killingPid, setKillingPid] = useState(null);
 
-	useEffect(() => {
-		let isMounted = true;
+    useEffect(() => {
+        let isMounted = true;
 
-		const getProcesses = async () => {
-			if (!agentId) return;
-			try {
-				const data = await fetchAgentProcesses(agentId);
-				if (isMounted) {
-					setProcesses(Array.isArray(data) ? data : []);
-					setHasError(false);
-					setIsLoading(false);
-				}
-			} catch (error) {
-				if (isMounted) {
-					setHasError(true);
-					setIsLoading(false);
-				}
-			}
-		};
+        const fetchData = async () => {
+            if (!agentId) return;
 
-		getProcesses();
-		const intervalId = setInterval(getProcesses, 2000);
+            try {
+                // Fetch all logs to extract both Process Snapshots and Flagged Processes
+                const logsResponse = await fetchAgentLogs(agentId);
+                
+                if (!Array.isArray(logsResponse)) {
+                    throw new Error("Invalid logs response");
+                }
 
-		return () => {
-			isMounted = false;
-			clearInterval(intervalId);
-		};
-	}, [agentId]);
+                // 1. Unpack the latest Process Snapshot array
+                const processLogs = logsResponse.filter(log => String(log.event_type).toLowerCase().includes('process_snapshot'));
+                let latestProcesses = [];
+                if (processLogs.length > 0) {
+                    const latestSnapshot = processLogs[0]; // The newest log is always first
+                    const parsedSnapshot = parseEventData(latestSnapshot.event_data);
+                    
+                    // Safely extract the processes array out of the JSON
+                    if (Array.isArray(parsedSnapshot)) {
+                        latestProcesses = parsedSnapshot;
+                    } else if (parsedSnapshot && Array.isArray(parsedSnapshot.processes)) {
+                        latestProcesses = parsedSnapshot.processes;
+                    }
+                }
 
-	const handleKillProcess = async (pid) => {
-		if (!pid) return;
-		try {
-			setKillingPid(pid);
-			await killProcess(pid, agentId);
-			// Optimistically remove the process from the list
-			setProcesses((prev) => prev.filter((p) => p.pid !== pid));
-		} catch (error) {
-			console.error("Failed to kill process", error);
-		} finally {
-			setKillingPid(null);
-		}
-	};
+                // 2. Unpack the Flagged Processes
+                const flagged = logsResponse.filter(log => String(log.event_type).toLowerCase().includes('flagged'));
 
-	return (
-		<section className={`flex flex-col ${isFullScreen ? 'h-full' : 'h-[400px]'} rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] p-6 shadow-[0_0_40px_rgba(15,23,42,0.55)]`}>
-			<div className="mb-5 flex items-center justify-between gap-4 shrink-0">
-				<div>
-					<p className="text-xs font-semibold uppercase tracking-[0.35em] text-slate-500 dark:text-slate-400">Process Watch</p>
-					<h2 className="mt-2 text-xl font-semibold text-slate-900 dark:text-slate-100">Active Processes</h2>
-				</div>
-				<div className="flex items-center gap-3">
-					<div className="rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-red-300">
-						Destructive Controls
-					</div>
-					{!isFullScreen && (
-						<button 
-							className="text-red-500 hover:text-red-400 transition-colors" 
-							title="Full Screen" 
-							aria-label="Full Screen"
-							onClick={onFullScreen}
-						>
-							<Maximize2 className="h-5 w-5" />
-						</button>
-					)}
-				</div>
-			</div>
+                if (isMounted) {
+                    setProcesses(latestProcesses);
+                    setFlaggedLogs(flagged);
+                    setHasError(false);
+                    setIsLoading(false);
+                }
+            } catch (error) {
+                console.error("Error fetching process data:", error);
+                if (isMounted) {
+                    setHasError(true);
+                    setIsLoading(false);
+                }
+            }
+        };
 
-			<div className="overflow-y-auto flex-1 rounded-xl border border-slate-200 dark:border-slate-800 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-slate-50 dark:[&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 dark:[&::-webkit-scrollbar-thumb]:bg-slate-700">
-				<table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-left text-sm relative">
-					<thead className="bg-slate-50 dark:bg-slate-900/60 text-xs uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400 sticky top-0 z-10">
-						<tr>
-							<th className="px-4 py-3 font-semibold">Process Name</th>
-							<th className="px-4 py-3 font-semibold">PID</th>
-							<th className="px-4 py-3 font-semibold">Memory Usage</th>
-							<th className="px-4 py-3 font-semibold">Action</th>
-						</tr>
-					</thead>
-					<tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-600 dark:text-slate-300">
-						{isLoading && processes.length === 0 ? (
-							<tr>
-								<td colSpan={4} className="px-4 py-8 text-center">
-									<div className="flex flex-col items-center justify-center text-slate-500 dark:text-slate-400">
-										<Loader2 className="h-6 w-6 animate-spin text-emerald-500 mb-2" />
-										<span className="text-sm">Fetching live process list...</span>
-									</div>
-								</td>
-							</tr>
-						) : hasError && processes.length === 0 ? (
-							<tr>
-								<td colSpan={4} className="px-4 py-8 text-center text-sm text-red-500 dark:text-red-400">
-									<div className="flex flex-col items-center justify-center">
-										<AlertCircle className="h-6 w-6 mb-2" />
-										<span>Failed to fetch process list. Retrying...</span>
-									</div>
-								</td>
-							</tr>
-						) : processes.length === 0 ? (
-							<tr>
-								<td colSpan={4} className="px-4 py-6 text-center text-sm text-slate-500 dark:text-slate-400">
-									No active processes found.
-								</td>
-							</tr>
-						) : (
-							processes.map((app) => (
-								<ProcessRow 
-									key={app.pid} 
-									app={app} 
-									onKill={handleKillProcess} 
-									isKilling={killingPid === app.pid} 
-								/>
-							))
-						)}
-					</tbody>
-				</table>
-			</div>
-		</section>
-	);
+        fetchData();
+        const intervalId = setInterval(fetchData, 5000);
+
+        return () => {
+            isMounted = false;
+            clearInterval(intervalId);
+        };
+    }, [agentId]);
+
+    const handleKillProcess = async (pid) => {
+        if (!agentId) return;
+        setKillingPid(pid);
+        try {
+            await killProcess(pid, agentId);
+        } catch (error) {
+            console.error("Failed to queue kill command:", error);
+        } finally {
+            setKillingPid(null);
+        }
+    };
+
+    return (
+        <div className={`grid grid-cols-1 ${isFullScreen ? 'md:grid-cols-2 h-full' : 'md:grid-cols-2 lg:grid-cols-2'} gap-4`}>
+            
+            {/* Process Snapshot Column (Table Format) */}
+            <div className={`flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] shadow-sm ${isFullScreen ? 'h-full overflow-hidden' : 'h-[400px]'}`}>
+                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 py-3 bg-slate-50 dark:bg-slate-900/50 rounded-t-xl shrink-0">
+                    <div className="flex items-center gap-2">
+                        <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></div>
+                        <h3 className="font-semibold text-slate-800 dark:text-slate-200">Process Snapshot</h3>
+                        <span className="ml-2 rounded-full bg-slate-200 dark:bg-slate-800 px-2 py-0.5 text-xs text-slate-600 dark:text-slate-400">
+                            {processes.length} Active
+                        </span>
+                    </div>
+                    {!isFullScreen && onFullScreen && (
+                        <button onClick={() => onFullScreen('processes')} className="p-1.5 text-slate-400 hover:text-slate-600 transition-colors">
+                            <Maximize2 className="h-4 w-4" />
+                        </button>
+                    )}
+                </div>
+                
+                <div className="flex-1 overflow-auto p-0 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 dark:[&::-webkit-scrollbar-thumb]:bg-slate-700">
+                    {isLoading && processes.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center h-full text-slate-500">
+                            <Loader2 className="h-6 w-6 animate-spin mb-2" />
+                            <span>Loading processes...</span>
+                        </div>
+                    ) : hasError ? (
+                        <div className="flex flex-col items-center justify-center h-full text-red-500">
+                            <AlertCircle className="h-6 w-6 mb-2" />
+                            <span>Failed to load process data</span>
+                        </div>
+                    ) : processes.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center h-full text-slate-500">
+                            <span>No processes currently captured.</span>
+                        </div>
+                    ) : (
+                        <table className="w-full text-left text-sm">
+                            <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                                <tr>
+                                    <th className="px-4 py-2 font-medium">PID</th>
+                                    <th className="px-4 py-2 font-medium">Process Name</th>
+                                    <th className="px-4 py-2 font-medium text-right">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                                {processes.map((proc, idx) => (
+                                    <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
+                                        <td className="px-4 py-3 text-xs text-slate-500">{proc.pid}</td>
+                                        <td className="px-4 py-3 font-mono text-xs font-medium text-slate-800 dark:text-slate-200">
+                                            {proc.name || proc.process_name || "Unknown Process"}
+                                        </td>
+                                        <td className="px-4 py-3 text-right">
+                                            <button
+                                                onClick={() => handleKillProcess(proc.pid)}
+                                                disabled={killingPid === proc.pid}
+                                                className="rounded border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-red-600 dark:text-red-400 transition-colors hover:bg-red-100 dark:hover:bg-red-900/80 disabled:opacity-50"
+                                            >
+                                                {killingPid === proc.pid ? "Queued" : "Kill"}
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
+                </div>
+            </div>
+
+            {/* Flagged Processes Column */}
+            <div className={`flex flex-col rounded-xl border border-red-200 dark:border-red-900/30 bg-white dark:bg-[#0f172a] shadow-sm ${isFullScreen ? 'h-full overflow-hidden' : 'h-[400px]'}`}>
+                <div className="flex items-center justify-between border-b border-red-100 dark:border-red-900/50 px-4 py-3 bg-red-50/50 dark:bg-red-950/20 rounded-t-xl shrink-0">
+                    <div className="flex items-center gap-2">
+                        <AlertCircle className="h-4 w-4 text-red-500" />
+                        <h3 className="font-semibold text-red-700 dark:text-red-400">Security Alerts</h3>
+                        <span className="ml-2 rounded-full bg-red-100 dark:bg-red-900/40 px-2 py-0.5 text-xs text-red-600 dark:text-red-400">
+                            {flaggedLogs.length} Flagged
+                        </span>
+                    </div>
+                </div>
+                
+                <div className="flex-1 overflow-auto p-4 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-red-200 dark:[&::-webkit-scrollbar-thumb]:bg-red-900">
+                     {isLoading ? (
+                        <div className="flex flex-col items-center justify-center h-full text-slate-500">
+                            <Loader2 className="h-6 w-6 animate-spin mb-2" />
+                            <span>Loading alerts...</span>
+                        </div>
+                    ) : flaggedLogs.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center h-full text-emerald-600 dark:text-emerald-500">
+                            <span className="bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2 rounded-full border border-emerald-200 dark:border-emerald-900/50 text-sm">
+                                No restricted applications detected.
+                            </span>
+                        </div>
+                    ) : (
+                        <div className="space-y-3">
+                            {flaggedLogs.map((log) => {
+                                const parsedData = parseEventData(log.event_data);
+
+                                // Your endpoint sends: { "message": "Flagged process detected: chrome.exe (PID: 1234)" }
+                                // Extract name and PID from the message string, or fall back to other field names
+                                const message = parsedData?.message || parsedData?.alert || parsedData?.reason || "";
+                                
+                                // Try to parse "process_name (PID: 1234)" pattern from the message
+                                let processName = parsedData?.name || parsedData?.process_name || parsedData?.exe || parsedData?.executable;
+                                let pid = parsedData?.pid;
+                                let processPath = parsedData?.path || parsedData?.exe_path || parsedData?.full_path;
+
+                                if (!processName && message) {
+                                    // Pattern: "...detected: chrome.exe (PID: 1234)" or "...chrome.exe..."
+                                    const pidMatch = message.match(/PID[:\s]+(\d+)/i);
+                                    if (pidMatch) pid = parseInt(pidMatch[1]);
+
+                                    // Extract process name — anything ending in .exe
+                                    const exeMatch = message.match(/([\w\-. ]+\.exe)/i);
+                                    if (exeMatch) {
+                                        processName = exeMatch[1].trim();
+                                    } else {
+                                        // Fall back to showing the full message
+                                        processName = message;
+                                    }
+                                }
+
+                                return (
+                                    <div key={log.id} className="p-3 rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/20">
+                                        <div className="flex items-start justify-between mb-2">
+                                            <span className="font-mono text-sm font-bold text-red-700 dark:text-red-400 break-all">
+                                                {processName || message || "Unknown Application"}
+                                            </span>
+                                            {pid && (
+                                                <button
+                                                    onClick={() => handleKillProcess(pid)}
+                                                    disabled={killingPid === pid}
+                                                    className="ml-3 shrink-0 text-xs font-semibold bg-red-600 text-white px-2 py-1 rounded hover:bg-red-700 disabled:opacity-50"
+                                                >
+                                                    {killingPid === pid ? "..." : "Kill PID " + pid}
+                                                </button>
+                                            )}
+                                        </div>
+                                        {/* Show full message as context below the name */}
+                                        {message && processName !== message && (
+                                            <p className="text-xs text-slate-600 dark:text-slate-400 mb-1 break-words">
+                                                {message}
+                                            </p>
+                                        )}
+                                        {processPath && (
+                                            <p className="text-xs text-slate-600 dark:text-slate-400 mb-1 break-all font-mono">
+                                                Path: {processPath}
+                                            </p>
+                                        )}
+                                        <p className="text-[10px] text-slate-500 dark:text-slate-500 mt-2 uppercase tracking-wide">
+                                            Detected: {new Date(log.timestamp).toLocaleString()}
+                                        </p>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
 }
