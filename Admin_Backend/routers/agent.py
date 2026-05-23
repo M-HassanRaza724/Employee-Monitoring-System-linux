@@ -8,6 +8,7 @@ import os
 import time
 from enums import NotificationType
 from sqlalchemy import or_, and_
+from typing import List
 
 router = APIRouter(prefix="/api/agent", tags=["Agent Operations"])
 
@@ -181,3 +182,22 @@ def upload_screenshot(agent_id: str, file: UploadFile = File(...), db: Session =
         shutil.copyfileobj(file.file, buffer)
         
     return {"status": "success", "message": "Screenshot secured.", "saved_path": file_path}
+
+
+@router.post("/upload/logs/{agent_id}")
+def upload_logs(agent_id: str, logs_data: List[schemas.LogCreate], db: Session = Depends(get_db)):
+    """Receives a batched array of logs and inserts them all at once."""
+    
+    agent = db.query(models.Agent).filter(models.Agent.id == agent_id).first()
+    if not agent:
+        raise HTTPException(
+            status_code=404, 
+            detail="Agent identity unverified. Registration required."
+        )
+        
+    db_logs = [models.Log(agent_id=agent_id, **log.model_dump()) for log in logs_data]
+    
+    db.add_all(db_logs)
+    db.commit()
+    
+    return {"status": "success", "message": f"{len(db_logs)} logs secured."}
