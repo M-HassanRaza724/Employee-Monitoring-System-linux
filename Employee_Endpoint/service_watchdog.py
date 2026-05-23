@@ -313,7 +313,7 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 
                 # B. Telemetry Gathering & WAL Queuing
                 processes = monitoring_core.get_running_processes()
-                notifier_running = any(p.get("name", "").lower() == "notifierui.exe" for p in processes)
+                notifier_running = any(p.get("name", "").lower() == "notifierUI.exe" for p in processes)
 
                 local_storage.enqueue_telemetry_log({
                     "event_type": "Process_Snapshot",

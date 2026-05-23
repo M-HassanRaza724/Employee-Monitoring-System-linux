@@ -268,7 +268,7 @@ def main():
                         if not success:
                             # Developer Fallback: Since console_runner is run in Session 1, the breakout API will fail.
                             import subprocess
-                            subprocess.Popen([exe_path])
+                            subprocess.Popen([exe_path], cwd=os.path.dirname(exe_path), creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
                             success = True
                     else:
                         success = monitoring_core.launch_in_active_session(sys.executable, f'"{py_path}"')
