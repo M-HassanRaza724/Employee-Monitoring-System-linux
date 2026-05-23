@@ -328,6 +328,22 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                         "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
                         "timestamp": cycle_start
                     })
+                    
+                    # Auto-Restart in Session 1
+                    exe_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifierUI.exe")
+                    py_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifier_ui.py")
+                    
+                    self.logger.info("[Service] Attempting to auto-restart UI in the active user session...")
+                    if os.path.exists(exe_path):
+                        success = monitoring_core.launch_in_active_session(exe_path)
+                    else:
+                        # Fallback for development/testing
+                        success = monitoring_core.launch_in_active_session(sys.executable, f'"{py_path}"')
+                        
+                    if success:
+                        self.logger.info("[Service] Successfully restarted notifier UI.")
+                    else:
+                        self.logger.error("[Service] Failed to restart notifier UI (Session 0 Breakout failed).")
 
                 drives = monitoring_core.detect_current_drives()
                 peripherals = monitoring_core.detect_peripheral_drives(drives)
