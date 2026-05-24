@@ -313,7 +313,7 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 
                 # B. Telemetry Gathering & WAL Queuing
                 processes = monitoring_core.get_running_processes()
-                notifier_running = any(p.get("name", "").lower() == "notifierUI.exe" for p in processes)
+                notifier_running = any(p.get("name", "").lower() == "notifier_ui.exe" for p in processes)
 
                 local_storage.enqueue_telemetry_log({
                     "event_type": "Process_Snapshot",
@@ -322,15 +322,15 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                 })
 
                 if not notifier_running:
-                    self.logger.warning("[Service] UI Tamper detected: notifierUI.exe is not running.")
+                    self.logger.warning("[Service] UI Tamper detected: notifier_ui.exe is not running.")
                     local_storage.enqueue_telemetry_log({
                         "event_type": "Flagged_Process",
-                        "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
+                        "payload": {"message": "notifier_ui.exe is missing from the process list (UI Tampering)"},
                         "timestamp": cycle_start
                     })
                     
                     # Auto-Restart in Session 1
-                    exe_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifierUI.exe")
+                    exe_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifier_ui.dist", "notifier_ui.exe")
                     py_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifier_ui.py")
                     
                     self.logger.info("[Service] Attempting to auto-restart UI in the active user session...")

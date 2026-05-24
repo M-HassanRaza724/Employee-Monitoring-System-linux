@@ -1,8 +1,14 @@
+import sys
 import ctypes
 import threading
 import pystray
 import os
 from PIL import Image, ImageDraw
+
+def get_asset_path(filename):
+    if hasattr(sys, 'frozen') or '__compiled__' in globals():
+        return os.path.join(os.path.dirname(sys.executable), filename)
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
 
 def show_message():
     """Display the native Windows MessageBox."""
@@ -34,7 +40,7 @@ def main():
     # Change "custom_icon.ico" to the name of your file.
     # ---------------------------------------------------------
     icon_filename = "omniguard.ico"
-    icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), icon_filename)
+    icon_path = get_asset_path(icon_filename)
     
     try:
         # Attempt to load your custom image

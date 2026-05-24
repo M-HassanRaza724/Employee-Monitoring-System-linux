@@ -251,15 +251,15 @@ def main():
                 })
 
                 if not notifier_running:
-                    logger.warning("[!] Alert: notifierUI.exe is NOT running! Enqueuing UI Tamper alert.")
+                    logger.warning("[!] Alert: notifier_ui.exe is NOT running! Enqueuing UI Tamper alert.")
                     local_storage.enqueue_telemetry_log({
                         "event_type": "Flagged_Process",
-                        "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
+                        "payload": {"message": "notifier_ui.exe is missing from the process list (UI Tampering)"},
                         "timestamp": cycle_start
                     })
                     
                     # Auto-Restart (Console Runner)
-                    exe_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "notifier_ui", "notifier_ui.exe")
+                    exe_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifier_ui.dist", "notifier_ui.exe")
                     py_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifier_ui.py")
                     
                     logger.info("[*] Attempting to auto-restart UI in the active user session...")
