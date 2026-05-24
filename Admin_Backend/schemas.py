@@ -136,3 +136,15 @@ class EmployeeStatResponse(BaseModel):
     
 class KillProcessRequest(BaseModel):
     agent_id: str
+
+class ProcessBlocklistCreate(BaseModel):
+    process_name: str
+
+class ProcessBlocklistResponse(BaseModel):
+    id: int
+    process_name: str
+    added_by: str
+    created_at: datetime
+
+    class Config:
+        from_attributes = True

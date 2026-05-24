@@ -3,6 +3,7 @@ import MainLayout from "./layouts/MainLayout";
 import Dashboard from "./pages/Dashboard";
 import EmployeeScreen from "./pages/EmployeeScreen";
 import NotificationsPage from "./pages/NotificationsPage";
+import ProcessPoliciesPage from "./pages/ProcessPoliciesPage";
 
 export default function App() {
   return (
@@ -12,6 +13,7 @@ export default function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/employees" element={<EmployeeScreen />} />
           <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/policies" element={<ProcessPoliciesPage />} />
         </Route>
       </Routes>
     </Router>

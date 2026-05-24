@@ -20,6 +20,7 @@ Admin_Backend/
 
 
 to run
-1) move to Admin_Backend directory in cmd 
-2) type in cmd:uvicorn main:app --host 0.0.0.0 --port 8000
+1) move to Admin_Backend directory in cmd
+2) type in cmd:
+uvicorn main:app --host 0.0.0.0 --port 8000
 ```

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from models import Agent, Command, Log, Notification
+from models import Agent, Command, Log, Notification, ProcessBlocklist
 import schemas
 from database import get_db
 import os
@@ -82,9 +82,9 @@ def get_agent_screenshots(agent_id: str):
 def get_global_stats(db: Session = Depends(get_db)):
     """API 1: Returns top-level metrics for the Admin Homepage."""
     
-    # Calculate the cutoff time for "Online" (e.g., 2 minutes ago)
-    # If they haven't pinged in 3 minutes, consider them offline.
-    cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=2)
+    # Calculate the cutoff time for "Online" (e.g., 25 seconds ago)
+    # If they haven't pinged in 25 seconds, consider them offline.
+    cutoff_time = datetime.now(timezone.utc) - timedelta(seconds=25)
     
     # 1. Total Agents
     total_agents = db.query(Agent).count()
@@ -96,7 +96,7 @@ def get_global_stats(db: Session = Depends(get_db)):
     offline_count = total_agents - online_count
     
     # 4. Total Flagged Processes across ALL agents
-    flagged_count = db.query(Log).filter(Log.event_type == LogEventType.FLAGGED_PROCESS).count()
+    flagged_count = db.query(Log.event_data).filter(Log.event_type == LogEventType.FLAGGED_PROCESS).distinct().count()
     
     return {
         "total_employees": total_agents,
@@ -115,16 +115,16 @@ def get_employee_stats(agent_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Agent not found")
 
     # Check if this specific user is online right now
-    cutoff_time = datetime.now(timezone.utc) - timedelta(minutes=3)
+    cutoff_time = datetime.now(timezone.utc) - timedelta(seconds=25)
     
     # Safety check in case last_seen is null on brand new agents
     is_online = _is_recent(agent.last_seen, cutoff_time)
 
     # Count how many flagged processes belong specifically to THIS agent
-    flagged_count = db.query(Log).filter(
+    flagged_count = db.query(Log.event_data).filter(
         Log.agent_id == agent_id,
         Log.event_type == LogEventType.FLAGGED_PROCESS
-    ).count()
+    ).distinct().count()
     
     return {
         "agent_id": agent.id,
@@ -209,3 +209,33 @@ def download_agent_report(agent_id: str, db: Session = Depends(get_db)):
     except Exception as e:
         print(f"Error generating report: {e}")
         raise HTTPException(status_code=500, detail="Failed to generate PDF report")
+
+@router.get("/blocklist", response_model=list[schemas.ProcessBlocklistResponse])
+def get_blocklist(db: Session = Depends(get_db)):
+    """Fetch the dynamic process blocklist."""
+    return db.query(ProcessBlocklist).order_by(desc(ProcessBlocklist.created_at)).all()
+
+@router.post("/blocklist", response_model=schemas.ProcessBlocklistResponse)
+def add_to_blocklist(item: schemas.ProcessBlocklistCreate, db: Session = Depends(get_db)):
+    """Add a new process to the dynamic blocklist."""
+    # Check if it already exists
+    existing = db.query(ProcessBlocklist).filter(ProcessBlocklist.process_name.ilike(item.process_name)).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Process already in blocklist")
+        
+    db_item = ProcessBlocklist(process_name=item.process_name, added_by="Admin Dashboard")
+    db.add(db_item)
+    db.commit()
+    db.refresh(db_item)
+    return db_item
+
+@router.delete("/blocklist/{item_id}")
+def delete_from_blocklist(item_id: int, db: Session = Depends(get_db)):
+    """Remove a process from the dynamic blocklist."""
+    item = db.query(ProcessBlocklist).filter(ProcessBlocklist.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Blocklist item not found")
+        
+    db.delete(item)
+    db.commit()
+    return {"status": "success", "message": f"Removed {item.process_name} from blocklist"}

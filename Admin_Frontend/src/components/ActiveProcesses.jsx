@@ -49,11 +49,20 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                 }
 
                 // 2. Unpack the Flagged Processes
-                const flagged = logsResponse.filter(log => String(log.event_type).toLowerCase().includes('flagged'));
+                const flagged = logsResponse.filter(log => 
+                    String(log.event_type).toLowerCase().includes('flagged') &&
+                    !String(log.event_data).toLowerCase().includes('notifier')
+                );
+
+                const deduplicatedFlagged = flagged.filter((log, index, arr) => {
+                    if (index === arr.length - 1) return true;
+                    const nextOldestLog = arr[index + 1];
+                    return log.event_data !== nextOldestLog.event_data;
+                });
 
                 if (isMounted) {
                     setProcesses(latestProcesses);
-                    setFlaggedLogs(flagged);
+                    setFlaggedLogs(deduplicatedFlagged);
                     setHasError(false);
                     setIsLoading(false);
                 }
@@ -123,7 +132,7 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                             <span>No processes currently captured.</span>
                         </div>
                     ) : (
-                        <table className="w-full text-left text-sm">
+                        <table className="w-full text-left text-sm table-fixed">
                             <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500">
                                 <tr>
                                     <th className="px-4 py-2 font-medium">PID</th>
@@ -135,7 +144,7 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                                 {processes.map((proc, idx) => (
                                     <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
                                         <td className="px-4 py-3 text-xs text-slate-500">{proc.pid}</td>
-                                        <td className="px-4 py-3 font-mono text-xs font-medium text-slate-800 dark:text-slate-200">
+                                        <td className="px-4 py-3 font-mono text-xs font-medium text-slate-800 dark:text-slate-200 truncate max-w-[150px]">
                                             {proc.name || proc.process_name || "Unknown Process"}
                                         </td>
                                         <td className="px-4 py-3 text-right">

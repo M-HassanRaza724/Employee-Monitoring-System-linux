@@ -8,6 +8,7 @@ class LogEventType(str, Enum):
     CLIPBOARD = "Clipboard"
     USB_EVENT = "USB_Event"
     SYSTEM_ERROR = "System_Error"
+    BROWSER_HISTORY = "Browser_History"
 
 class CommandStatus(str, Enum):
     PENDING = "Pending"

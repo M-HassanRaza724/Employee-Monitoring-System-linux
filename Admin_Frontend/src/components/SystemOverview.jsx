@@ -41,7 +41,14 @@ export default function SystemOverview({ systemName, agentId }) {
 		};
 	}, [agentId]);
 
-	const isOnline = stats?.is_online;
+	let isOnline = stats?.is_online;
+	if (stats?.last_seen) {
+		const raw = stats.last_seen;
+		const normalized = /[Zz]|[+-]\d{2}:\d{2}$/.test(raw) ? raw : raw + 'Z';
+		const lastSeenDate = new Date(normalized);
+		const cutoff = new Date(Date.now() - 25 * 1000); // 25 seconds ago
+		isOnline = !Number.isNaN(lastSeenDate.getTime()) && lastSeenDate >= cutoff;
+	}
 	const statusText = isOnline ? "Online" : "Offline";
 
 	const cards = [

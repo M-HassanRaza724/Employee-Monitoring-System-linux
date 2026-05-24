@@ -151,46 +151,108 @@ def agent_beacon(agent_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/upload/logs/{agent_id}")
-async def upload_logs(agent_id: str, log_data: schemas.LogCreate, db: Session = Depends(get_db)):
-    # Verify Agent
+def upload_logs_batch(agent_id: str, logs_data: Union[schemas.LogCreate, List[schemas.LogCreate]], db: Session = Depends(get_db)):
+    """Receives a batched array of logs (or a single log) and inserts them all at once."""
+    
     agent = db.query(models.Agent).filter(models.Agent.id == agent_id).first()
     if not agent:
-        raise HTTPException(status_code=404, detail="Agent not found.")
+        raise HTTPException(
+            status_code=404, 
+            detail="Agent identity unverified. Registration required."
+        )
 
-    # 1. Clean the Event Type
-    clean_event_type = str(log_data.event_type).replace('LogEventType.', '')
-
-    # 2. Normalize event_data to a string for DB storage
-    raw_data = log_data.event_data
-    if isinstance(raw_data, (dict, list)):
-        # Python object → serialize to JSON string
-        clean_event_data = json.dumps(raw_data)
-    elif isinstance(raw_data, str):
-        # Already a string — validate it's proper JSON if it looks like JSON,
-        # otherwise store as-is. This prevents double-serialization.
-        stripped = raw_data.strip()
-        if stripped.startswith(('{', '[')):
-            try:
-                parsed = json.loads(stripped)
-                clean_event_data = json.dumps(parsed)  # Normalize formatting
-            except json.JSONDecodeError:
-                clean_event_data = raw_data  # Store as plain string
+    # Normalize to list
+    if not isinstance(logs_data, list):
+        logs_data = [logs_data]
+        
+    # Fetch dynamic blocklist
+    blocklist_records = db.query(models.ProcessBlocklist).all()
+    blocklist = [record.process_name.lower() for record in blocklist_records]
+    
+    db_logs = []
+    
+    for log in logs_data:
+        # Normalize event_data to string
+        raw_data = log.event_data
+        if isinstance(raw_data, (dict, list)):
+            clean_event_data = json.dumps(raw_data)
+        elif isinstance(raw_data, str):
+            stripped = raw_data.strip()
+            if stripped.startswith(('{', '[')):
+                try:
+                    clean_event_data = json.dumps(json.loads(stripped))
+                except json.JSONDecodeError:
+                    clean_event_data = raw_data
+            else:
+                clean_event_data = raw_data
         else:
-            clean_event_data = raw_data
-    else:
-        clean_event_data = json.dumps(raw_data) if raw_data is not None else "{}"
+            clean_event_data = json.dumps(raw_data) if raw_data is not None else "{}"
 
-    # 3. Insert
-    db_log = models.Log(
-        agent_id=agent_id,
-        event_type=clean_event_type,
-        event_data=clean_event_data
-    )
-    db.add(db_log)
+        clean_event_type = str(log.event_type).replace('LogEventType.', '')
+        
+        # Determine timestamp
+        log_timestamp = log.timestamp
+        # The schema uses float for timestamp, model uses DateTime, SQLAlchemy handles or defaults to now if None
+        
+        if log_timestamp is not None:
+            # We will use fromtimestamp if it's a float, but wait models.Log uses server_default=func.now()
+            # If we don't pass it, db assigns it. If we pass a float, SQLAlchemy might choke.
+            pass # We'll just pass kwargs below.
+            
+        log_dict = log.model_dump(exclude={'event_data', 'event_type', 'agent_id'})
+        if 'timestamp' in log_dict and isinstance(log_dict['timestamp'], (int, float)):
+             import datetime
+             log_dict['timestamp'] = datetime.datetime.fromtimestamp(log_dict['timestamp'], tz=datetime.timezone.utc)
+
+        db_logs.append(models.Log(
+            agent_id=agent_id,
+            event_type=clean_event_type,
+            event_data=clean_event_data,
+            **log_dict
+        ))
+        
+        # 1. USB Alerts
+        if clean_event_type.lower() == "usb_event":
+            db.add(models.Notification(
+                type=NotificationType.INFO,
+                message=f"USB Device Activity detected on Agent {agent_id}"
+            ))
+            
+        # 2. Dynamic Flagging from Process_Snapshot
+        if clean_event_type.lower() == "process_snapshot":
+            try:
+                parsed_snapshot = json.loads(clean_event_data)
+                processes = parsed_snapshot if isinstance(parsed_snapshot, list) else parsed_snapshot.get("processes", [])
+                
+                for proc in processes:
+                    proc_name = proc.get("name", "") or proc.get("process_name", "")
+                    if proc_name and proc_name.lower() in blocklist:
+                        # Create Flagged Process log
+                        flagged_payload = {
+                            "message": f"Flagged process detected: {proc_name} (PID: {proc.get('pid', 'Unknown')})",
+                            "process_name": proc_name,
+                            "pid": proc.get("pid"),
+                            "path": proc.get("path", "")
+                        }
+                        
+                        db_logs.append(models.Log(
+                            agent_id=agent_id,
+                            event_type="FLAGGED_PROCESS",
+                            event_data=json.dumps(flagged_payload),
+                            **log_dict
+                        ))
+                        # Create Notification
+                        db.add(models.Notification(
+                            type=NotificationType.WARNING,
+                            message=f"Flagged Process '{proc_name}' detected on Agent {agent_id}!"
+                        ))
+            except Exception as e:
+                print(f"Error parsing process snapshot for blocklist: {e}")
+
+    db.add_all(db_logs)
     db.commit()
-
-    return {"status": "success"}
-
+    
+    return {"status": "success", "message": f"{len(db_logs)} logs secured."}
 
 @router.post("/upload/screenshot/{agent_id}")
 def upload_screenshot(agent_id: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
@@ -212,22 +274,3 @@ def upload_screenshot(agent_id: str, file: UploadFile = File(...), db: Session =
         shutil.copyfileobj(file.file, buffer)
         
     return {"status": "success", "message": "Screenshot secured.", "saved_path": file_path}
-
-
-@router.post("/upload/logs/{agent_id}")
-def upload_logs(agent_id: str, logs_data: List[schemas.LogCreate], db: Session = Depends(get_db)):
-    """Receives a batched array of logs and inserts them all at once."""
-    
-    agent = db.query(models.Agent).filter(models.Agent.id == agent_id).first()
-    if not agent:
-        raise HTTPException(
-            status_code=404, 
-            detail="Agent identity unverified. Registration required."
-        )
-        
-    db_logs = [models.Log(agent_id=agent_id, **log.model_dump()) for log in logs_data]
-    
-    db.add_all(db_logs)
-    db.commit()
-    
-    return {"status": "success", "message": f"{len(db_logs)} logs secured."}

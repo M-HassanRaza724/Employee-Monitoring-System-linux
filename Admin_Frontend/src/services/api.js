@@ -87,6 +87,15 @@ export const fetchAgentScreenshots = async (agentId) => {
   }
 };
 
+export const fetchLatestScreenshot = async (agentId) => {
+  try {
+    return await apiClient.get(`/api/admin/screenshot/${agentId}/latest`);
+  } catch (error) {
+    console.error(`Error in fetchLatestScreenshot for agent ${agentId}:`, error);
+    return null;
+  }
+};
+
 // --- Basic Commands ---
 
 export const issueCommand = async (agentId, commandString) => {
@@ -103,12 +112,12 @@ export const issueCommand = async (agentId, commandString) => {
 
 // --- Remote Control Terminal ---
 
-export const issueRemoteCommand = async (agentId, commandString, issuedBy = "Admin") => {
+export const issueRemoteCommand = async (agentId, commandString) => {
   try {
     return await apiClient.post('/api/remote-commands/issue', {
       agent_id: agentId,
       command_string: commandString,
-      issued_by: issuedBy
+      issued_by: "Admin Dashboard"
     });
   } catch (error) {
     console.error("Error in issueRemoteCommand:", error);
@@ -220,6 +229,35 @@ export const downloadAgentReport = async (agentId) => {
     return raw.data;
   } catch (error) {
     console.error(`Error in downloadAgentReport for agent ${agentId}:`, error);
+    return null;
+  }
+};
+
+// --- Process Blocklist ---
+
+export const fetchBlocklist = async () => {
+  try {
+    return await apiClient.get('/api/admin/blocklist');
+  } catch (error) {
+    console.error("Error in fetchBlocklist:", error);
+    return [];
+  }
+};
+
+export const addToBlocklist = async (processName) => {
+  try {
+    return await apiClient.post('/api/admin/blocklist', { process_name: processName });
+  } catch (error) {
+    console.error("Error in addToBlocklist:", error);
+    return null;
+  }
+};
+
+export const removeFromBlocklist = async (id) => {
+  try {
+    return await apiClient.delete(`/api/admin/blocklist/${id}`);
+  } catch (error) {
+    console.error("Error in removeFromBlocklist:", error);
     return null;
   }
 };

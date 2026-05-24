@@ -6,7 +6,7 @@ import { fetchGlobalStats, fetchMonitoredAgents, fetchGlobalFlaggedProcesses, ki
 function SystemRow({ system, onClick }) {
   // last_seen comes from the API as a naive ISO string (SQLite stores without tz).
   // We append 'Z' so the browser interprets it as UTC, not local time.
-  const cutoff = new Date(Date.now() - 3 * 60 * 1000); // 3 minutes ago
+  const cutoff = new Date(Date.now() - 25 * 1000); // 25 seconds ago
   let isOnline = false;
   if (system.last_seen) {
     const raw = system.last_seen;

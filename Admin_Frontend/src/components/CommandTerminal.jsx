@@ -9,6 +9,7 @@ export default function CommandTerminal({ agentId, onFullScreen, isFullScreen })
         "Waiting for remote commands..."
     ]);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [cwdPrefix, setCwdPrefix] = useState(">");
 
     // Refs for smart localized scrolling
     const scrollContainerRef = useRef(null);
@@ -44,6 +45,18 @@ export default function CommandTerminal({ agentId, onFullScreen, isFullScreen })
                 if (isMounted && response?.commands) {
                     const sortedCmds = response.commands.slice().reverse();
                     
+                    if (response.commands.length > 0) {
+                        const latest = response.commands[0];
+                        if (['completed', 'failed', 'blocked'].includes(String(latest.status).toLowerCase())) {
+                            setIsSubmitting(false);
+                        }
+                        
+                        const latestWithCwd = response.commands.find(cmd => cmd.cwd);
+                        if (latestWithCwd && latestWithCwd.cwd) {
+                            setCwdPrefix(`${latestWithCwd.cwd}>`);
+                        }
+                    }
+
                     const newHistory = [
                         "System initialized. Secure connection established.",
                         "Waiting for remote commands..."
@@ -81,17 +94,13 @@ export default function CommandTerminal({ agentId, onFullScreen, isFullScreen })
             setIsSubmitting(true);
 
             // Optimistically add to UI immediately and force scroll to bottom
-            setHistory(prev => [...prev, `> ${cmdString}`]);
+            setHistory(prev => [...prev, `${cwdPrefix} ${cmdString}`]);
             isScrolledUp.current = false; 
 
             try {
-                await issueRemoteCommand({
-                    agent_id: agentId,
-                    command_string: cmdString
-                });
+                await issueRemoteCommand(agentId, cmdString);
             } catch (error) {
                 setHistory(prev => [...prev, `[SYSTEM ERROR] Failed to send command: ${error.message}`]);
-            } finally {
                 setIsSubmitting(false);
             }
         }
@@ -142,7 +151,7 @@ export default function CommandTerminal({ agentId, onFullScreen, isFullScreen })
                 
                 {/* Input Field */}
                 <div className="mt-2 flex items-center gap-2 text-emerald-400 shrink-0">
-                    <span className="font-bold">{'>'}</span>
+                    <span className="font-bold">{cwdPrefix}</span>
                     <input
                         type="text"
                         value={input}

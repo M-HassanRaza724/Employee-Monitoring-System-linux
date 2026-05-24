@@ -323,10 +323,15 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 
                 if not notifier_running:
                     self.logger.warning("[Service] UI Tamper detected: notifierUI.exe is not running.")
+                    # local_storage.enqueue_telemetry_log({
+                    #     "event_type": "Flagged_Process",
+                    #     "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
+                    #     "timestamp": cycle_start
+                    # })
                     local_storage.enqueue_telemetry_log({
-                        "event_type": "Flagged_Process",
-                        "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
-                        "timestamp": cycle_start
+                        "event_type": "System_Error",  # <--- Changed from Flagged_Process
+                        "payload": {"message": "Notifier UI process was missing and has been restarted."},
+                        "timestamp": int(time.time())
                     })
 
                 drives = monitoring_core.detect_current_drives()
@@ -344,11 +349,18 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                     "timestamp": cycle_start
                 })
 
+                # history_data = monitoring_core.extract_browser_history(hours_back=1)
+                # if history_data.get("status") == "success":
+                #     local_storage.enqueue_telemetry_log({
+                #         "event_type": "Active_Window",
+                #         "payload": {"browser_history": history_data},
+                #         "timestamp": cycle_start
+                #     })
                 history_data = monitoring_core.extract_browser_history(hours_back=1)
                 if history_data.get("status") == "success":
                     local_storage.enqueue_telemetry_log({
-                        "event_type": "Active_Window",
-                        "payload": {"browser_history": history_data},
+                        "event_type": "Browser_History",  # <--- Change this line!
+                        "payload": history_data,
                         "timestamp": cycle_start
                     })
 

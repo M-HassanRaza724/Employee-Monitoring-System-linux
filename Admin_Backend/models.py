@@ -100,3 +100,12 @@ class Notification(Base):
     @isRead.setter
     def isRead(self, value):
         self.is_read = bool(value)
+
+class ProcessBlocklist(Base):
+    """Dynamic blocklist for processes."""
+    __tablename__ = "process_blocklist"
+
+    id = Column(Integer, primary_key=True, index=True)
+    process_name = Column(String, index=True, nullable=False)
+    added_by = Column(String, nullable=False, default="Admin")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

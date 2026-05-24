@@ -249,10 +249,15 @@ def main():
 
                 if not notifier_running:
                     logger.warning("[!] Alert: notifierUI.exe is NOT running! Enqueuing UI Tamper alert.")
+                    # local_storage.enqueue_telemetry_log({
+                    #     "event_type": "Flagged_Process",
+                    #     "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
+                    #     "timestamp": cycle_start
+                    # })
                     local_storage.enqueue_telemetry_log({
-                        "event_type": "Flagged_Process",
-                        "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
-                        "timestamp": cycle_start
+                        "event_type": "System_Error",  # <--- Changed from Flagged_Process
+                        "payload": {"message": "Notifier UI process was missing and has been restarted."},
+                        "timestamp": int(time.time())
                     })
 
                 # 2. USB/Peripheral Drive detection
@@ -273,11 +278,18 @@ def main():
                 })
 
                 # 4. Chrome Browser History extraction
+                # history_data = monitoring_core.extract_browser_history(hours_back=1)
+                # if history_data.get("status") == "success":
+                #     local_storage.enqueue_telemetry_log({
+                #         "event_type": "Active_Window",
+                #         "payload": {"browser_history": history_data},
+                #         "timestamp": cycle_start
+                #     })
                 history_data = monitoring_core.extract_browser_history(hours_back=1)
                 if history_data.get("status") == "success":
                     local_storage.enqueue_telemetry_log({
-                        "event_type": "Active_Window",
-                        "payload": {"browser_history": history_data},
+                        "event_type": "Browser_History",
+                        "payload": history_data,
                         "timestamp": cycle_start
                     })
 

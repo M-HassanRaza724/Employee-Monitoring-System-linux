@@ -1,5 +1,5 @@
 import { NavLink } from "react-router-dom";
-import { Menu } from "lucide-react";
+import { Menu, Shield } from "lucide-react";
 
 export default function Sidebar({ isOpen, setIsOpen, onGenerateReport }) {
   const navItems = [
@@ -20,6 +20,11 @@ export default function Sidebar({ isOpen, setIsOpen, onGenerateReport }) {
           <path strokeLinecap="round" strokeLinejoin="round" d="M5 12h14M5 6h14M5 18h9" />
         </svg>
       ),
+    },
+    {
+      label: "Process Policies",
+      href: "/policies",
+      icon: <Shield className="h-5 w-5" />,
     },
     {
       label: "Generate Report",
