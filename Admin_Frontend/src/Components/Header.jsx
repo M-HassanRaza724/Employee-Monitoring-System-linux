@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Sun, Moon, Bell, Menu, Search } from "lucide-react";
+import omniguardLogo from "../assets/omniguard.svg";
 
 export default function Header({ unreadCount = 0, setIsSidebarOpen, searchQuery, setSearchQuery }) {
   const [isDark, setIsDark] = useState(() => {
@@ -30,7 +31,8 @@ export default function Header({ unreadCount = 0, setIsSidebarOpen, searchQuery,
         >
           <Menu className="w-6 h-6" />
         </button>
-        <Link to="/" className="hover:opacity-80 transition-opacity outline-none focus:ring-2 focus:ring-emerald-500/50 rounded-md">
+        <Link to="/" className="flex items-center gap-3 hover:opacity-80 transition-opacity outline-none focus:ring-2 focus:ring-emerald-500/50 rounded-md">
+          <img src={omniguardLogo} alt="Omniguard Logo" className="w-7 h-7" />
           <h1 className="tracking-widest font-bold text-xl text-emerald-600 dark:text-emerald-400 drop-shadow-[0_0_8px_rgba(16,185,129,0.5)]">
             OMNIGUARD
           </h1>
