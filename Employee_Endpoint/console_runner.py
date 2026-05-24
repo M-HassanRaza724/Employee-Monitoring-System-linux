@@ -259,7 +259,7 @@ def main():
                     })
                     
                     # Auto-Restart (Console Runner)
-                    exe_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifierUI.exe")
+                    exe_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "notifier_ui", "notifier_ui.exe")
                     py_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifier_ui.py")
                     
                     logger.info("[*] Attempting to auto-restart UI in the active user session...")
