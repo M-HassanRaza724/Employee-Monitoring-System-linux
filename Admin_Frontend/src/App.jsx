@@ -5,6 +5,8 @@ import EmployeeScreen from "./pages/EmployeeScreen";
 import EmployeesPage from "./pages/EmployeesPage";
 import NotificationsPage from "./pages/NotificationsPage";
 import ProcessPoliciesPage from "./pages/ProcessPoliciesPage";
+import ReportPage from "./pages/ReportPage";
+import IndividualReportPage from "./pages/IndividualReportPage";
 
 export default function App() {
   return (
@@ -17,6 +19,9 @@ export default function App() {
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/policies" element={<ProcessPoliciesPage />} />
         </Route>
+        {/* Report page exists outside of MainLayout so it hides sidebar/header for printing */}
+        <Route path="/report" element={<ReportPage />} />
+        <Route path="/agent-report/:id" element={<IndividualReportPage />} />
       </Routes>
     </Router>
   );

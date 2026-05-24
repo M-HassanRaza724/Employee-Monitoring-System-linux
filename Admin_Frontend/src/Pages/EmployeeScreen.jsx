@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import SystemOverview from "../components/SystemOverview";
 import ActiveProcesses from "../components/ActiveProcesses";
 import LogsTable from "../components/LogsTable";
@@ -14,6 +14,7 @@ export default function EmployeeScreen() {
   const [isTakingScreenshot, setIsTakingScreenshot] = useState(false);
   const [newScreenshotAvailable, setNewScreenshotAvailable] = useState(false);
   const { state } = useLocation();
+  const navigate = useNavigate();
   const initialUser = state?.selectedUser;
   const agentId = state?.selectedAgentId;
 
@@ -52,19 +53,9 @@ export default function EmployeeScreen() {
           {/* Action Buttons */}
           <div className="flex items-center gap-4">
             <button
-              onClick={async () => {
+              onClick={() => {
                 if (!agentId) return;
-                const blob = await downloadAgentReport(agentId);
-                if (blob) {
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `Security_Report_${String(agentId).slice(0,8)}.pdf`;
-                  document.body.appendChild(a);
-                  a.click();
-                  a.remove();
-                  URL.revokeObjectURL(url);
-                }
+                window.open(`/agent-report/${agentId}`, '_blank');
               }}
               className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 px-5 py-2.5 text-sm font-semibold text-slate-900 dark:text-slate-200 shadow-sm transition-all hover:bg-slate-50 dark:hover:bg-slate-700 hover:border-cyan-500/50 hover:text-cyan-600 dark:hover:text-cyan-400 hover:shadow-[0_0_15px_rgba(6,182,212,0.15)] focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-offset-2 focus:ring-offset-slate-900"
             >

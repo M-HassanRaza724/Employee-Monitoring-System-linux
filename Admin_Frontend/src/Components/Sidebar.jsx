@@ -26,6 +26,16 @@ export default function Sidebar({ isOpen, setIsOpen, onGenerateReport }) {
       href: "/policies",
       icon: <Shield className="h-5 w-5" />,
     },
+    {
+      label: "Global Report",
+      isAction: true,
+      onClick: () => window.open('/report', '_blank'),
+      icon: (
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5.586a1 1 0 0 1 .707.293l5.414 5.414a1 1 0 0 1 .293.707V19a2 2 0 0 1-2 2z" />
+        </svg>
+      ),
+    },
   ];
 
   return (
@@ -49,7 +59,11 @@ export default function Sidebar({ isOpen, setIsOpen, onGenerateReport }) {
                 <button
                   onClick={() => {
                     setIsOpen(false);
-                    if (onGenerateReport) onGenerateReport();
+                    if (item.onClick) {
+                      item.onClick();
+                    } else if (onGenerateReport) {
+                      onGenerateReport();
+                    }
                   }}
                   className="w-full text-left group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900/60 hover:text-cyan-600 dark:hover:text-cyan-300"
                 >

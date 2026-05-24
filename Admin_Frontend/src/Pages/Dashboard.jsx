@@ -180,8 +180,7 @@ export default function Dashboard() {
           </div>
           <button
             onClick={() => {
-              // We will just invoke window.print() or download PDF if implemented globally
-              alert("Global Report Generation triggered!");
+              window.open('/report', '_blank');
             }}
             className="flex items-center gap-2 rounded-lg border border-cyan-200 dark:border-cyan-900/30 bg-cyan-50 dark:bg-cyan-950/20 px-4 py-2 text-sm font-semibold text-cyan-600 dark:text-cyan-400 shadow-sm transition-all hover:bg-cyan-100 dark:hover:bg-cyan-900/40 hover:text-cyan-700 dark:hover:text-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-500"
           >
