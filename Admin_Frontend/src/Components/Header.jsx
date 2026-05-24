@@ -46,7 +46,7 @@ export default function Header({ unreadCount = 0, setIsSidebarOpen, searchQuery,
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search employees..."
+              placeholder="Search employees by hostname or IP..."
               className="w-full rounded-lg border border-slate-300 bg-slate-50 py-2 pl-10 pr-4 text-sm text-slate-900 placeholder-slate-500 transition-colors focus:border-cyan-500 focus:outline-none focus:ring-0 dark:border-slate-700 dark:bg-[#090e17] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-cyan-500/50"
             />
           </div>
