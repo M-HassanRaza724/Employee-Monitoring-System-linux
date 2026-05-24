@@ -169,7 +169,7 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                 <div className="flex items-center justify-between border-b border-red-100 dark:border-red-900/50 px-4 py-3 bg-red-50/50 dark:bg-red-950/20 rounded-t-xl shrink-0">
                     <div className="flex items-center gap-2">
                         <AlertCircle className="h-4 w-4 text-red-500" />
-                        <h3 className="font-semibold text-red-700 dark:text-red-400">Security Alerts</h3>
+                        <h3 className="font-semibold text-red-700 dark:text-red-400">System Alerts</h3>
                         <span className="ml-2 rounded-full bg-red-100 dark:bg-red-900/40 px-2 py-0.5 text-xs text-red-600 dark:text-red-400">
                             {flaggedLogs.length} Flagged
                         </span>

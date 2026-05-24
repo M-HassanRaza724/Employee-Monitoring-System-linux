@@ -77,7 +77,7 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
         return log.event_data !== previousLogInTime.event_data;
     });
     const usbLogs         = logs.filter(l => String(l.event_type).toLowerCase().includes("usb"));
-    const browserHistoryLogs = logs.filter(l => String(l.event_type).toLowerCase().includes("browser_history"));
+    const browserHistoryLogs = logs.filter(l => String(l.event_type).toLowerCase() === "browser_history");
     const generalLogs     = logs.filter(l =>
         String(l.event_type).toLowerCase().includes("keystroke") ||
         String(l.event_type).toLowerCase().includes("clipboard") ||
@@ -86,13 +86,23 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
 
     // Only show the currently connected drives (latest snapshot), not all historical logs
     const currentDrives = extractCurrentDrives(usbLogs);
-    // Filter to external/removable only — skip C:\ (system drive) to avoid false positives
-    const externalDrives = currentDrives.filter(d => {
-        const letter = String(d.letter).toUpperCase();
+    
+    // Split drives without filtering out C:
+    const systemDrives = currentDrives.filter(d => {
         const type = String(d.driveType).toLowerCase();
-        // Exclude the system drive (C:\) unless it's explicitly labelled as removable
-        if (letter.startsWith('C') && !type.includes('removable')) return false;
-        return true;
+        const letter = String(d.letter).toUpperCase();
+        return letter.startsWith('C') || type.includes('fixed') || type.includes('local');
+    });
+
+    const externalDrives = currentDrives.filter(d => {
+        const type = String(d.driveType).toLowerCase();
+        const letter = String(d.letter).toUpperCase();
+        const label = String(d.label).trim();
+        
+        // Ignore any device that is not strictly removable AND has an empty label
+        if (!type.includes('removable') && label === '') return false;
+        
+        return !letter.startsWith('C') && (type.includes('removable') || type.includes('external'));
     });
 
     if (isLoading && logs.length === 0) {
@@ -193,10 +203,10 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
                 <div>
                     <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">All System Drives</h4>
                     <div className="space-y-3">
-                        {currentDrives.length === 0 ? (
+                        {systemDrives.length === 0 ? (
                             <p className="text-xs text-slate-500">No drives detected.</p>
                         ) : (
-                            currentDrives.map(drive => (
+                            systemDrives.map(drive => (
                                 <div key={drive.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/30">
                                     <p className="text-sm font-medium text-slate-800 dark:text-slate-200 font-mono">
                                         Drive: {drive.letter}
@@ -265,7 +275,12 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
                 ) : (
                     browserHistoryLogs.map(log => {
                         const data = parseEventData(log.event_data);
-                        const historyArray = Array.isArray(data) ? data : (data?.history || data?.browser_history || []);
+                        let historyArray = [];
+                        if (data && typeof data === 'object') {
+                            historyArray = data.browser_history || (data.payload && data.payload.browser_history) || [];
+                        } else if (Array.isArray(data)) {
+                            historyArray = data;
+                        }
                         
                         return (
                             <div key={log.id} className="mb-4">

@@ -204,6 +204,19 @@ def upload_logs_batch(agent_id: str, logs_data: Union[schemas.LogCreate, List[sc
              import datetime
              log_dict['timestamp'] = datetime.datetime.fromtimestamp(log_dict['timestamp'], tz=datetime.timezone.utc)
 
+        # Fix "Zombie" System Alerts: Check if an identical System_Error was logged in the last 60 seconds.
+        if clean_event_type.upper() == "SYSTEM_ERROR":
+            import datetime
+            cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=60)
+            existing_sys_error = db.query(models.Log).filter(
+                models.Log.agent_id == agent_id,
+                models.Log.event_type == "SYSTEM_ERROR",
+                models.Log.event_data == clean_event_data,
+                models.Log.timestamp >= cutoff
+            ).first()
+            if existing_sys_error:
+                continue
+
         db_logs.append(models.Log(
             agent_id=agent_id,
             event_type=clean_event_type,
@@ -267,7 +280,10 @@ def upload_screenshot(agent_id: str, file: UploadFile = File(...), db: Session =
     os.makedirs("uploads/screenshots", exist_ok=True)
     
     # 3. Create a unique filename (e.g., agent_1_screenshot_16345.jpg)
-    file_path = f"uploads/screenshots/agent_{agent_id}_{file.filename}"
+    filename = file.filename
+    if not filename.lower().endswith(('.jpg', '.jpeg')):
+        filename += ".jpeg"
+    file_path = f"uploads/screenshots/agent_{agent_id}_{filename}"
     
     # 4. Stream the file to the disk
     with open(file_path, "wb") as buffer:

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useOutletContext } from 'react-router-dom';
 import { Users, WifiOff, Wifi, AlertTriangle, X, Loader2, AlertCircle } from 'lucide-react';
 import { fetchGlobalStats, fetchMonitoredAgents, fetchGlobalFlaggedProcesses, killProcess } from '../services/api';
 
@@ -44,6 +44,7 @@ function SystemRow({ system, onClick }) {
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { searchQuery } = useOutletContext() || { searchQuery: "" };
   const [isFlaggedModalOpen, setIsFlaggedModalOpen] = useState(false);
 
   const [globalStats, setGlobalStats] = useState(null);
@@ -196,24 +197,33 @@ export default function Dashboard() {
             </div>
           ) : agents.length === 0 ? (
             <div className="p-8 text-center text-slate-500">No agents are currently registered on the network.</div>
-          ) : (
-            agents.map((system) => (
+          ) : (() => {
+            const filteredAgents = agents.filter(agent => 
+              (agent.hostname && agent.hostname.toLowerCase().includes(searchQuery.toLowerCase())) ||
+              (agent.ip_address && agent.ip_address.toLowerCase().includes(searchQuery.toLowerCase()))
+            );
+            
+            if (filteredAgents.length === 0) {
+              return <div className="p-8 text-center text-slate-500">No agents match your search.</div>;
+            }
+
+            return filteredAgents.map((system) => (
               <SystemRow
                 key={system.id}
                 system={system}
                 onClick={() => navigate('/employees', { state: { selectedAgentId: system.id, selectedUser: system.hostname || system.ip_address } })}
               />
-            ))
-          )}
+            ));
+          })()}
         </div>
       </div>
 
       {/* Flagged Processes Modal */}
       {isFlaggedModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 pointer-events-auto flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm">
           <div className="relative w-full max-w-4xl flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] shadow-2xl">
             {/* Header */}
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 p-5">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 p-5 shrink-0">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.3em] text-red-500">System Alerts</p>
                 <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100">Global Flagged Processes</h2>
@@ -228,7 +238,7 @@ export default function Dashboard() {
             </div>
 
             {/* Content Table */}
-            <div className="p-5 overflow-x-auto">
+            <div className="p-5 overflow-y-auto max-h-[60vh]">
               <table className="w-full text-left text-sm text-slate-400">
                 <thead className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <tr>

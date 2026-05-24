@@ -129,7 +129,7 @@ export default function EmployeeScreen() {
               <X className="h-5 w-5" />
             </button>
             <img 
-              src={screenshotModal} 
+              src={`${screenshotModal}?t=${Date.now()}`} 
               alt="Latest Screenshot" 
               className="max-h-[85vh] object-contain rounded-xl border border-slate-700 shadow-2xl" 
             />

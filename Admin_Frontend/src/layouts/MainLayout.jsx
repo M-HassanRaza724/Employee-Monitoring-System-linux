@@ -8,6 +8,7 @@ export default function MainLayout() {
   const [notifications, setNotifications] = useState([]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [toastInfo, setToastInfo] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const previousNotificationCount = useRef(0);
 
   const handleGenerateReport = () => {
@@ -34,9 +35,19 @@ export default function MainLayout() {
             isRead: n.isRead
           }));
           
-          setNotifications(mapped);
+          setNotifications(prev => {
+            // Deduplicate: Only add new notifications by ID
+            const existingIds = new Set(prev.map(p => p.id));
+            const newNotifs = mapped.filter(m => !existingIds.has(m.id));
+            
+            // Re-merge with existing to preserve 'isRead' optimistic state if needed
+            // But usually we just want to replace with the fresh mapped list,
+            // while making sure we don't spam toasts.
+            return mapped; 
+          });
 
-          // If new notifications arrived, show a toast
+          // Show toast if we actually have *new* unique notifications
+          // By comparing the highest ID or using the new list length logic
           if (mapped.length > previousNotificationCount.current && previousNotificationCount.current !== 0) {
             setToastInfo({ message: "New system alert received.", type: "alert" });
             setTimeout(() => {
@@ -86,9 +97,9 @@ export default function MainLayout() {
       <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} onGenerateReport={handleGenerateReport} />
       
       <div className="min-h-screen flex flex-col w-full">
-        <Header unreadCount={unreadCount} setIsSidebarOpen={setIsSidebarOpen} />
+        <Header unreadCount={unreadCount} setIsSidebarOpen={setIsSidebarOpen} searchQuery={searchQuery} setSearchQuery={setSearchQuery} />
         <main className="flex-1 px-10 py-8 text-slate-900 dark:text-slate-100">
-          <Outlet context={{ notifications, markAsRead }} />
+          <Outlet context={{ notifications, markAsRead, searchQuery }} />
         </main>
       </div>
 

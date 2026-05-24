@@ -35,6 +35,17 @@ def list_notifications(db: Session = Depends(get_db)):
 @router.post("/notifications", response_model=schemas.NotificationResponse, status_code=201)
 def create_notification(payload: schemas.NotificationCreate, db: Session = Depends(get_db)):
     """Create a notification record that can be consumed by the admin UI."""
+    from datetime import datetime, timedelta, timezone
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=60)
+    
+    existing = db.query(Notification).filter(
+        Notification.message == payload.message.strip(),
+        Notification.timestamp >= cutoff
+    ).first()
+    
+    if existing:
+        return existing
+        
     notification = Notification(message=payload.message.strip(), type=payload.type.strip(), is_read=False)
     db.add(notification)
     db.commit()

@@ -2,16 +2,15 @@ import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Sun, Moon, Bell, Menu, Search } from "lucide-react";
 
-export default function Header({ unreadCount = 0, setIsSidebarOpen }) {
+export default function Header({ unreadCount = 0, setIsSidebarOpen, searchQuery, setSearchQuery }) {
   const [isDark, setIsDark] = useState(() => {
     if (typeof document !== "undefined") {
       return document.documentElement.classList.contains("dark") || true;
     }
     return true;
   });
-  const [searchQuery, setSearchQuery] = useState("");
   const location = useLocation();
-  const showSearch = location.pathname.includes('/employees');
+  const showSearch = location.pathname === '/' || location.pathname.includes('/employees');
 
   useEffect(() => {
     if (isDark) {

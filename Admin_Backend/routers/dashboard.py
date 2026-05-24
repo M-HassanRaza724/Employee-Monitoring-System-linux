@@ -96,8 +96,19 @@ def get_global_stats(db: Session = Depends(get_db)):
     offline_count = total_agents - online_count
     
     # 4. Total Flagged Processes across ALL agents
-    flagged_count = db.query(Log.event_data).filter(Log.event_type == LogEventType.FLAGGED_PROCESS).distinct().count()
+    blocklist = {b.process_name.lower() for b in db.query(ProcessBlocklist).all()}
+    flagged_logs = db.query(Log.event_data).filter(Log.event_type == LogEventType.FLAGGED_PROCESS).distinct().all()
     
+    flagged_count = 0
+    for (event_data,) in flagged_logs:
+        try:
+            data = json.loads(event_data)
+            pname = data.get("process_name", data.get("name", "")).lower()
+            if pname in blocklist:
+                flagged_count += 1
+        except json.JSONDecodeError:
+            pass
+
     return {
         "total_employees": total_agents,
         "online_count": online_count,
@@ -121,11 +132,21 @@ def get_employee_stats(agent_id: str, db: Session = Depends(get_db)):
     is_online = _is_recent(agent.last_seen, cutoff_time)
 
     # Count how many flagged processes belong specifically to THIS agent
-    flagged_count = db.query(Log.event_data).filter(
+    blocklist = {b.process_name.lower() for b in db.query(ProcessBlocklist).all()}
+    agent_flagged = db.query(Log.event_data).filter(
         Log.agent_id == agent_id,
         Log.event_type == LogEventType.FLAGGED_PROCESS
-    ).distinct().count()
+    ).distinct().all()
     
+    flagged_count = 0
+    for (event_data,) in agent_flagged:
+        try:
+            data = json.loads(event_data)
+            pname = data.get("process_name", data.get("name", "")).lower()
+            if pname in blocklist:
+                flagged_count += 1
+        except json.JSONDecodeError:
+            pass
     return {
         "agent_id": agent.id,
         "hostname": agent.hostname,
@@ -140,7 +161,19 @@ def get_flagged_processes(db: Session = Depends(get_db)):
         Log.event_type == LogEventType.FLAGGED_PROCESS
     ).order_by(desc(Log.timestamp)).all()
     
-    return flagged
+    blocklist = {b.process_name.lower() for b in db.query(ProcessBlocklist).all()}
+    
+    filtered_flagged = []
+    for log in flagged:
+        try:
+            data = json.loads(log.event_data)
+            pname = data.get("process_name", data.get("name", "")).lower()
+            if pname in blocklist:
+                filtered_flagged.append(log)
+        except json.JSONDecodeError:
+            pass
+            
+    return filtered_flagged
 
 
 @router.get("/processes/{agent_id}")
