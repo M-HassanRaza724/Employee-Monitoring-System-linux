@@ -242,7 +242,7 @@ def main():
                 
                 # 1. Process Enumeration & UI Tamper detection
                 processes = monitoring_core.get_running_processes()
-                notifier_running = any(p.get("name", "").lower() == "notifierui.exe" for p in processes)
+                notifier_running = any(p.get("name", "").lower() == "notifier_ui.exe" for p in processes)
                 
                 local_storage.enqueue_telemetry_log({
                     "event_type": "Process_Snapshot",
