@@ -53,6 +53,22 @@ def create_notification(payload: schemas.NotificationCreate, db: Session = Depen
     return notification
 
 
+@router.post("/notifications/read-all")
+def mark_all_notifications_read(db: Session = Depends(get_db)):
+    """Mark all unread notifications as read."""
+    db.query(Notification).filter(Notification.is_read == False).update({"is_read": True})
+    db.commit()
+    return {"status": "success"}
+
+
+@router.delete("/notifications/delete-all")
+def delete_all_notifications(db: Session = Depends(get_db)):
+    """Delete all notifications."""
+    db.query(Notification).delete()
+    db.commit()
+    return {"status": "success"}
+
+
 @router.post("/notifications/{notification_id}/read", response_model=schemas.NotificationResponse)
 def mark_notification_read(notification_id: int, db: Session = Depends(get_db)):
     """Mark a notification as read for the optimistic UI flow."""

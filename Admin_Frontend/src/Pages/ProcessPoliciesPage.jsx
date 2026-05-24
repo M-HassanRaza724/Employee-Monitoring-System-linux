@@ -49,7 +49,7 @@ export default function ProcessPoliciesPage() {
     };
 
     return (
-        <div className="flex flex-col gap-6 p-2 max-w-5xl mx-auto w-full">
+        <section className="mt-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] p-6 shadow-[0_0_40px_rgba(15,23,42,0.45)]">
             <header className="flex items-center gap-3">
                 <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-cyan-500/10 border border-cyan-500/20">
                     <Shield className="h-6 w-6 text-cyan-500" />
@@ -143,6 +143,6 @@ export default function ProcessPoliciesPage() {
                     )}
                 </div>
             </section>
-        </div>
+        </section>
     );
 }

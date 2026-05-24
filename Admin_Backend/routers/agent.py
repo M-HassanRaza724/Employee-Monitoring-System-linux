@@ -226,10 +226,34 @@ def upload_logs_batch(agent_id: str, logs_data: Union[schemas.LogCreate, List[sc
         
         # 1. USB Alerts
         if clean_event_type.lower() == "usb_event":
-            db.add(models.Notification(
-                type=NotificationType.INFO,
-                message=f"USB Device Activity detected on Agent {agent_id}"
-            ))
+            try:
+                data = json.loads(clean_event_data)
+                peripherals = data.get("peripherals", data.get("payload", {}).get("peripherals", []))
+                if len(peripherals) > 0:
+                    msg = f"USB Device Activity detected on Agent {agent_id}"
+                    from datetime import datetime, timezone
+                    
+                    # Deduplicate: only notify once every 60 seconds per agent
+                    recent = db.query(models.Notification).filter(
+                        models.Notification.message == msg
+                    ).order_by(models.Notification.timestamp.desc()).first()
+                    
+                    # Safely handle timezone aware/naive subtraction
+                    if not recent:
+                        should_notify = True
+                    else:
+                        now_utc = datetime.now(timezone.utc)
+                        recent_time = recent.timestamp.replace(tzinfo=timezone.utc) if recent.timestamp else now_utc
+                        should_notify = (now_utc - recent_time).total_seconds() > 60
+
+                    if should_notify:
+                        db.add(models.Notification(
+                            type=NotificationType.INFO,
+                            message=msg
+                        ))
+            except Exception as e:
+                print(f"USB Alert Error: {e}")
+                pass
             
         # 2. Dynamic Flagging from Process_Snapshot
         if clean_event_type.lower() == "process_snapshot":
@@ -240,11 +264,36 @@ def upload_logs_batch(agent_id: str, logs_data: Union[schemas.LogCreate, List[sc
                 for proc in processes:
                     proc_name = proc.get("name", "") or proc.get("process_name", "")
                     if proc_name and proc_name.lower() in blocklist:
+                        proc_pid = proc.get("pid")
+                        # Prevent DB Spam: Only log once every 60 seconds per PID
+                        import datetime
+                        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=60)
+                        
+                        existing = db.query(models.Log).filter(
+                            models.Log.agent_id == agent_id,
+                            models.Log.event_type == "FLAGGED_PROCESS",
+                            models.Log.timestamp >= cutoff
+                        ).all()
+                        
+                        # Check if this exact PID is in the recent logs
+                        already_logged = False
+                        for e in existing:
+                            try:
+                                e_data = json.loads(e.event_data)
+                                if e_data.get("pid") == proc_pid:
+                                    already_logged = True
+                                    break
+                            except:
+                                pass
+                                
+                        if already_logged:
+                            continue
+
                         # Create Flagged Process log
                         flagged_payload = {
-                            "message": f"Flagged process detected: {proc_name} (PID: {proc.get('pid', 'Unknown')})",
+                            "message": f"Flagged process detected: {proc_name} (PID: {proc_pid})",
                             "process_name": proc_name,
-                            "pid": proc.get("pid"),
+                            "pid": proc_pid,
                             "path": proc.get("path", "")
                         }
                         
@@ -257,7 +306,7 @@ def upload_logs_batch(agent_id: str, logs_data: Union[schemas.LogCreate, List[sc
                         # Create Notification
                         db.add(models.Notification(
                             type=NotificationType.WARNING,
-                            message=f"Flagged Process '{proc_name}' detected on Agent {agent_id}!"
+                            message=f"Flagged Process '{proc_name}' (PID: {proc_pid}) detected on Agent {agent_id}!"
                         ))
             except Exception as e:
                 print(f"Error parsing process snapshot for blocklist: {e}")

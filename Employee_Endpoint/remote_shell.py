@@ -38,6 +38,8 @@ ALLOWED_COMMAND_PREFIXES = [
     "vol", "date /t", "time /t",
     # Presentation
     "cls", "help", "set ", "title ", "prompt ", "color ",
+    # File manipulation
+    "mkdir", "md ", "rmdir", "rd ", "del ", "erase ", "copy ", "move ", "ren ", "rename ", "icacls ", "attrib "
 ]
 
 # ── Explicitly BLOCKED command fragments ──────────────────────────────────

@@ -96,18 +96,25 @@ def get_global_stats(db: Session = Depends(get_db)):
     offline_count = total_agents - online_count
     
     # 4. Total Flagged Processes across ALL agents
-    blocklist = {b.process_name.lower() for b in db.query(ProcessBlocklist).all()}
-    flagged_logs = db.query(Log.event_data).filter(Log.event_type == LogEventType.FLAGGED_PROCESS).distinct().all()
-    
+    # Compute dynamically from the latest PROCESS_SNAPSHOT of all online agents
+    blocklist = [b.process_name.lower() for b in db.query(ProcessBlocklist).all()]
     flagged_count = 0
-    for (event_data,) in flagged_logs:
-        try:
-            data = json.loads(event_data)
-            pname = data.get("process_name", data.get("name", "")).lower()
-            if pname in blocklist:
-                flagged_count += 1
-        except json.JSONDecodeError:
-            pass
+    for agent in db.query(Agent).all():
+        if _is_recent(agent.last_seen, cutoff_time):
+            latest_snapshot = db.query(Log).filter(
+                Log.agent_id == agent.id,
+                Log.event_type == LogEventType.PROCESS_SNAPSHOT
+            ).order_by(desc(Log.timestamp)).first()
+            if latest_snapshot:
+                try:
+                    data = json.loads(latest_snapshot.event_data)
+                    processes = data if isinstance(data, list) else data.get("processes", [])
+                    for p in processes:
+                        pname = p.get("process_name", p.get("name", "")).lower()
+                        if pname in blocklist:
+                            flagged_count += 1
+                except json.JSONDecodeError:
+                    pass
 
     return {
         "total_employees": total_agents,
@@ -131,22 +138,26 @@ def get_employee_stats(agent_id: str, db: Session = Depends(get_db)):
     # Safety check in case last_seen is null on brand new agents
     is_online = _is_recent(agent.last_seen, cutoff_time)
 
-    # Count how many flagged processes belong specifically to THIS agent
+    # Count how many flagged processes belong specifically to THIS agent AT THIS INSTANT
     blocklist = {b.process_name.lower() for b in db.query(ProcessBlocklist).all()}
-    agent_flagged = db.query(Log.event_data).filter(
-        Log.agent_id == agent_id,
-        Log.event_type == LogEventType.FLAGGED_PROCESS
-    ).distinct().all()
-    
     flagged_count = 0
-    for (event_data,) in agent_flagged:
-        try:
-            data = json.loads(event_data)
-            pname = data.get("process_name", data.get("name", "")).lower()
-            if pname in blocklist:
-                flagged_count += 1
-        except json.JSONDecodeError:
-            pass
+    
+    if is_online:
+        latest_snapshot = db.query(Log).filter(
+            Log.agent_id == agent_id,
+            Log.event_type == LogEventType.PROCESS_SNAPSHOT
+        ).order_by(desc(Log.timestamp)).first()
+        
+        if latest_snapshot:
+            try:
+                data = json.loads(latest_snapshot.event_data)
+                processes = data if isinstance(data, list) else data.get("processes", [])
+                for proc in processes:
+                    pname = proc.get("process_name", proc.get("name", "")).lower()
+                    if pname in blocklist:
+                        flagged_count += 1
+            except json.JSONDecodeError:
+                pass
     return {
         "agent_id": agent.id,
         "hostname": agent.hostname,
@@ -157,23 +168,41 @@ def get_employee_stats(agent_id: str, db: Session = Depends(get_db)):
     
 @router.get("/processes/flagged")
 def get_flagged_processes(db: Session = Depends(get_db)):
-    flagged = db.query(Log).filter(
-        Log.event_type == LogEventType.FLAGGED_PROCESS
-    ).order_by(desc(Log.timestamp)).all()
-    
+    # Dynamically extract current flagged processes from latest PROCESS_SNAPSHOT of all online agents
+    cutoff_time = datetime.now(timezone.utc) - timedelta(seconds=25)
     blocklist = {b.process_name.lower() for b in db.query(ProcessBlocklist).all()}
     
-    filtered_flagged = []
-    for log in flagged:
-        try:
-            data = json.loads(log.event_data)
-            pname = data.get("process_name", data.get("name", "")).lower()
-            if pname in blocklist:
-                filtered_flagged.append(log)
-        except json.JSONDecodeError:
-            pass
+    current_flagged = []
+    
+    for agent in db.query(Agent).all():
+        if _is_recent(agent.last_seen, cutoff_time):
+            latest_snapshot = db.query(Log).filter(
+                Log.agent_id == agent.id,
+                Log.event_type == LogEventType.PROCESS_SNAPSHOT
+            ).order_by(desc(Log.timestamp)).first()
             
-    return filtered_flagged
+            if latest_snapshot:
+                try:
+                    data = json.loads(latest_snapshot.event_data)
+                    processes = data if isinstance(data, list) else data.get("processes", [])
+                    for proc in processes:
+                        pname = proc.get("process_name", proc.get("name", "")).lower()
+                        if pname in blocklist:
+                            # Map exactly what the frontend expects
+                            current_flagged.append({
+                                "id": f"{agent.id}_{proc.get('pid')}",
+                                "agent_id": agent.id,
+                                "agent_hostname": agent.hostname,
+                                "pid": proc.get("pid"),
+                                "process_name": pname,
+                                "memory_usage": proc.get("memory", "Unknown"),
+                                "timestamp": latest_snapshot.timestamp
+                            })
+                except json.JSONDecodeError:
+                    pass
+                    
+    # The frontend expects an array of these objects
+    return current_flagged
 
 
 @router.get("/processes/{agent_id}")
@@ -194,10 +223,10 @@ def get_latest_processes(agent_id: str, db: Session = Depends(get_db)):
 
 @router.post("/processes/{pid}/kill")
 def kill_process(pid: int, payload: schemas.KillProcessRequest, db: Session = Depends(get_db)):
-    # Queue a native Windows taskkill command for the agent
+    # Queue a native kill command for the agent
     kill_cmd = Command(
         agent_id=payload.agent_id,
-        command_string=f"taskkill /F /PID {pid}",
+        command_string=f"kill {pid}",
         status="Pending"
     )
     db.add(kill_cmd)
@@ -221,6 +250,31 @@ def request_screenshot(agent_id: str, db: Session = Depends(get_db)):
     db.commit()
     
     return {"status": "success", "message": "Screenshot command queued. Waiting for agent beacon."}
+
+@router.get("/screenshot/{agent_id}/latest")
+def get_latest_screenshot(agent_id: str):
+    import os
+    import glob
+    
+    # Path where screenshots are saved (as defined in agent.py)
+    screenshot_dir = "uploads/screenshots"
+    if not os.path.exists(screenshot_dir):
+        raise HTTPException(status_code=404, detail="No screenshots directory found.")
+        
+    # Search for all screenshots belonging to this agent (including .jpeg and .jpg)
+    pattern = os.path.join(screenshot_dir, f"agent_{agent_id}_*")
+    files = [f for f in glob.glob(pattern) if f.endswith(".jpg") or f.endswith(".jpeg")]
+    
+    if not files:
+        raise HTTPException(status_code=404, detail="No screenshots found for this agent.")
+        
+    # Sort files by modification time (newest first)
+    files.sort(key=os.path.getmtime, reverse=True)
+    latest_file = files[0]
+    
+    # The frontend expects a URL path that the backend serves
+    # e.g., if the backend mounts 'uploads' as '/uploads', return that
+    return {"status": "success", "url": f"/{latest_file}"}
 
 
 

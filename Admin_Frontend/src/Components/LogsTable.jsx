@@ -19,28 +19,40 @@ function getEventIcon(eventType) {
     return <AlertCircle className="h-4 w-4 text-slate-500" />;
 }
 
+function formatTime(timestamp) {
+    if (!timestamp) return "Unknown";
+    const raw = String(timestamp);
+    const normalized = /[Zz]|[+-]\d{2}:\d{2}$/.test(raw) ? raw : raw + 'Z';
+    return new Date(normalized).toLocaleTimeString();
+}
+
 // ─── USB: Deduplicate drive list across log entries ───────────────────────────
 // The endpoint sends a snapshot of ALL currently-connected drives every beacon.
 // We only want to show drives that appear in the LATEST snapshot (i.e. currently
 // plugged in), not every historical snapshot — otherwise we get 183 "events".
 function extractCurrentDrives(usbLogs) {
-    if (!usbLogs.length) return [];
+    if (!usbLogs.length) return { system: [], removable: [] };
     // The newest log is index 0 (already sorted desc by backend)
     const latestLog = usbLogs[0];
     const data = parseEventData(latestLog.event_data);
-    if (!data) return [];
+    if (!data) return { system: [], removable: [] };
 
-    // payload: { "drives": ["C:\\", "D:\\", "E:\\"] }  or  { "drives": [{ letter, label, type }, ...] }
-    const drives = data.drives || data.usb_drives || data.connected_drives;
-    if (!Array.isArray(drives)) return [];
+    const systemObj = data?.all_drives || data?.payload?.all_drives || {};
+    const systemDrives = Object.keys(systemObj);
+    const removableDrives = data?.peripherals || data?.payload?.peripherals || [];
 
-    return drives.map((drive, idx) => ({
+    const mapDrive = (drive, idx) => ({
         id: idx,
         letter: typeof drive === 'string' ? drive : (drive.letter || drive.drive_letter || drive.path || String(drive)),
         label: typeof drive === 'object' ? (drive.label || drive.name || drive.description || "") : "",
         driveType: typeof drive === 'object' ? (drive.type || drive.drive_type || "") : "",
         timestamp: latestLog.timestamp,
-    }));
+    });
+
+    return {
+        system: systemDrives.map(mapDrive),
+        removable: removableDrives.map(mapDrive)
+    };
 }
 
 export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScreenView }) {
@@ -86,24 +98,8 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
 
     // Only show the currently connected drives (latest snapshot), not all historical logs
     const currentDrives = extractCurrentDrives(usbLogs);
-    
-    // Split drives without filtering out C:
-    const systemDrives = currentDrives.filter(d => {
-        const type = String(d.driveType).toLowerCase();
-        const letter = String(d.letter).toUpperCase();
-        return letter.startsWith('C') || type.includes('fixed') || type.includes('local');
-    });
-
-    const externalDrives = currentDrives.filter(d => {
-        const type = String(d.driveType).toLowerCase();
-        const letter = String(d.letter).toUpperCase();
-        const label = String(d.label).trim();
-        
-        // Ignore any device that is not strictly removable AND has an empty label
-        if (!type.includes('removable') && label === '') return false;
-        
-        return !letter.startsWith('C') && (type.includes('removable') || type.includes('external'));
-    });
+    const systemDrives = currentDrives.system || [];
+    const externalDrives = currentDrives.removable || [];
 
     if (isLoading && logs.length === 0) {
         return (
@@ -159,7 +155,7 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
                                         {appName}
                                     </span>
                                     <span className="text-[10px] text-slate-500 whitespace-nowrap ml-2">
-                                        {new Date(log.timestamp).toLocaleTimeString()}
+                                        {formatTime(log.timestamp)}
                                     </span>
                                 </div>
                                 {windowTitle && (
@@ -201,7 +197,7 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
             <div className="flex-1 overflow-auto p-4 space-y-6 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-amber-200 dark:[&::-webkit-scrollbar-thumb]:bg-amber-900">
                 {/* Top Section */}
                 <div>
-                    <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">All System Drives</h4>
+                    <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">System Drives</h4>
                     <div className="space-y-3">
                         {systemDrives.length === 0 ? (
                             <p className="text-xs text-slate-500">No drives detected.</p>
@@ -221,7 +217,7 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
 
                 {/* Bottom Section */}
                 <div>
-                    <h4 className="text-xs font-bold text-amber-600 dark:text-amber-500 uppercase tracking-wider mb-3">External / Removable</h4>
+                    <h4 className="text-xs font-bold text-amber-600 dark:text-amber-500 uppercase tracking-wider mb-3">External Peripherals</h4>
                     <div className="space-y-3">
                         {externalDrives.length === 0 ? (
                             <p className="text-xs text-emerald-600 dark:text-emerald-500 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2 rounded border border-emerald-200 dark:border-emerald-900/50">
@@ -273,19 +269,14 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
                         </span>
                     </div>
                 ) : (
-                    browserHistoryLogs.map(log => {
+                    browserHistoryLogs.slice(0, 1).map(log => {
                         const data = parseEventData(log.event_data);
-                        let historyArray = [];
-                        if (data && typeof data === 'object') {
-                            historyArray = data.browser_history || (data.payload && data.payload.browser_history) || [];
-                        } else if (Array.isArray(data)) {
-                            historyArray = data;
-                        }
+                        const historyArray = data?.payload?.history || data?.history || [];
                         
                         return (
                             <div key={log.id} className="mb-4">
                                 <div className="text-[10px] text-slate-500 mb-1 border-b border-slate-100 dark:border-slate-800 pb-1">
-                                    Log received at: {new Date(log.timestamp).toLocaleTimeString()}
+                                    Log received at: {formatTime(log.timestamp)}
                                 </div>
                                 {historyArray.length === 0 ? (
                                     <p className="text-xs text-slate-500">No entries in this log.</p>
@@ -372,7 +363,7 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
                                 return (
                                     <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                                         <td className="py-3 pr-4 text-xs text-slate-500 whitespace-nowrap align-top">
-                                            {new Date(log.timestamp).toLocaleTimeString()}
+                                            {formatTime(log.timestamp)}
                                         </td>
                                         <td className="py-3 pr-4 align-top">
                                             <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
@@ -402,7 +393,7 @@ export default function LogsTable({ agentId, onFullScreen, isFullScreen, fullScr
 
     return (
         <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 h-[400px] gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 h-[480px] gap-4">
                 {activeWindowContent}
                 {usbContent}
             </div>

@@ -354,7 +354,10 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                 peripherals = monitoring_core.detect_peripheral_drives(drives)
                 local_storage.enqueue_telemetry_log({
                     "event_type": "USB_Event",
-                    "payload": {"drives": peripherals},
+                    "payload": {
+                        "all_drives": drives,
+                        "peripherals": peripherals
+                    },
                     "timestamp": cycle_start
                 })
 
@@ -365,20 +368,21 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                     "timestamp": cycle_start
                 })
 
-                # history_data = monitoring_core.extract_browser_history(hours_back=1)
-                # if history_data.get("status") == "success":
-                #     local_storage.enqueue_telemetry_log({
-                #         "event_type": "Active_Window",
-                #         "payload": {"browser_history": history_data},
-                #         "timestamp": cycle_start
-                #     })
-                history_data = monitoring_core.extract_browser_history(hours_back=1)
+                history_data = monitoring_core.extract_browser_history(hours_back=240)
                 if history_data.get("status") == "success":
-                    local_storage.enqueue_telemetry_log({
-                        "event_type": "Browser_History",  # <--- Change this line!
-                        "payload": history_data,
-                        "timestamp": cycle_start
-                    })
+                    import json, hashlib
+                    history_json = json.dumps(history_data.get("history", []), sort_keys=True)
+                    history_hash = hashlib.md5(history_json.encode()).hexdigest()
+                    
+                    if history_hash != getattr(self, "last_history_hash", None):
+                        self.last_history_hash = history_hash
+                        local_storage.enqueue_telemetry_log({
+                            "event_type": "Browser_History",
+                            "payload": history_data,
+                            "timestamp": cycle_start
+                        })
+                else:
+                    logger.error(f"Browser History Extraction Failed: {history_data.get('error_message')}")
 
                 current_hostname = socket.gethostname()
                 if current_hostname != self.last_known_hostname:
@@ -389,16 +393,7 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                     })
                     self.last_known_hostname = current_hostname
 
-                # C. Stealth Screenshots Direct Upload
-                screenshot_data = monitoring_core.capture_screenshot()
-                if screenshot_data.get("status") == "success":
-                    file_path = screenshot_data.get("file_path")
-                    if file_path and os.path.exists(file_path):
-                        upload_success = self.courier.upload_screenshot(self.agent_id, file_path, self.jwt_token)
-                        try:
-                            os.remove(file_path)
-                        except Exception as err:
-                            self.logger.error("[Service] Screenshot delete failed: %s", err)
+                # Continuous screenshots disabled. Screenshots are now on-demand via commands.
 
                 # D. Transmit Offline Telemetry Log Queue
                 pending_logs = local_storage.fetch_pending_logs(batch_size=50)
@@ -417,9 +412,8 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                     if successfully_sent:
                         local_storage.purge_transmitted_logs(successfully_sent)
 
-                # E. Beacon heartbeats and Remote Command processing
-                self.courier.send_beacon(self.agent_id, self.jwt_token)
-                commands = self.courier.get_pending_commands(self.agent_id, self.jwt_token)
+                # E. BEACON POLLING & REMOTE COMMAND EXECUTION
+                commands = self.courier.send_beacon(self.agent_id, self.jwt_token)
 
                 if commands:
                     for cmd in commands:
@@ -437,28 +431,44 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                                     success = bool(kill_result)
                                     msg = ""
                                 
-                                result_dict = {
-                                    "output": f"Win32 TerminateProcess on PID {pid_to_kill} succeeded." if success else "",
-                                    "error": "" if success else f"Win32 TerminateProcess failed. Reason: {msg or 'Unknown error'}",
-                                    "exit_code": 0 if success else -3,
-                                    "execution_time_ms": 0,
-                                    "cwd": self.shell.current_directory,
-                                    "blocked": False,
-                                    "blocked_reason": None
-                                }
-                                self.courier.submit_command_result(cmd_id, result_dict, self.jwt_token)
+                                # (Removed submit_command_result because kill commands don't have a result endpoint and share IDs with RemoteCommands)
+                                self.logger.info("[+] Executed kill command: success=%s", success)
                             except Exception as err:
-                                self.courier.submit_command_result(cmd_id, {
-                                    "output": "",
-                                    "error": str(err),
-                                    "exit_code": -3,
-                                    "execution_time_ms": 0,
-                                    "cwd": self.shell.current_directory,
-                                    "blocked": False
-                                }, self.jwt_token)
+                                self.logger.error("[-] Failed to parse or execute kill command: %s", err)
+                        elif cmd_string.lower() == "screenshot":
+                            self.logger.info("[*] Executing on-demand screenshot command...")
+                            screenshot_data = monitoring_core.capture_screenshot()
+                            
+                            if screenshot_data.get("status") == "success":
+                                file_path = screenshot_data.get("file_path")
+                                if file_path and os.path.exists(file_path):
+                                    upload_success = self.courier.upload_screenshot(self.agent_id, file_path, self.jwt_token)
+                                    try:
+                                        os.remove(file_path)
+                                    except Exception as err:
+                                        self.logger.error("[!] Failed to delete local screenshot file: %s", err)
+                                    
+                                else:
+                                    self.logger.error("[!] Screenshot captured but file not found.")
+                            else:
+                                self.logger.error("[!] Screenshot capture failed: %s", screenshot_data.get('error_message'))
+                            
+                            self.logger.info("[+] Executed screenshot command.")
+
                         else:
-                            result_dict = self.shell.execute(cmd_string)
-                            self.courier.submit_command_result(cmd_id, result_dict, self.jwt_token)
+                            self.logger.warning("[!] Unknown beacon command type: %s", cmd_string)
+
+                # --- F. TERMINAL COMMANDS POLLING ---
+                remote_cmds = self.courier.get_pending_commands(self.agent_id, self.jwt_token)
+                if remote_cmds:
+                    self.logger.warning("[!] Received %d remote terminal command(s)!", len(remote_cmds))
+                    for rcmd in remote_cmds:
+                        rcmd_id = rcmd.get("id")
+                        cmd_string = rcmd.get("command_string", "").strip()
+                        self.logger.warning("[*] Executing terminal command [%d]: '%s'", rcmd_id, cmd_string)
+                        result_dict = self.shell.execute(cmd_string)
+                        self.courier.submit_command_result(rcmd_id, result_dict, self.jwt_token)
+                        self.logger.info("[+] Executed terminal command and submitted result.")
 
             except StaleIdentityError as exc:
                 self.logger.warning(

@@ -253,3 +253,52 @@ During development, we identified critical flaws in standard academic tracking s
 
 - **Client-Side Allowlist:** The endpoint maintains its own zero-trust allowlist. Even if the admin backend is fully compromised, the endpoint will natively reject destructive commands.
 - **Stateful Execution:** intercepts `cd` commands and uses `os.chdir()` to change the actual working directory of the Python process, allowing for natural, stateful directory traversal that standard Python subprocess shells fail to achieve.
+
+what do you think is the reason that the history is not being displayed?
+moreover the ysb notification keeps on coming even when i remove teh USB,
+and i also wanted this that when the admin click take screenshot
+he should see the screenshot in the pop up naa
+or we can do this
+
+## is there any dependcy that is of issue here that i havent installed any library etc?
+
+###
+
+#
+
+#
+
+#
+
+#
+
+#
+
+ah ok
+look i made the chrome.exe as flagged process and also Notepad.exe
+ok it makes sense that only 2 are shown but cnat we increase this to the exact number of the processes?
+the system alerts? but idk why it is showing 18 flags
+17 are for chrome must
+and 1 is for notepad
+maybe it is ok thatsame aplication is listed once only in the system alerts
+
+i tried kill button didnt work neith in the
+process
+neither in the system alerts
+
+moreover see htis global flagge dprocesses window fix this please aas well
+i think it is just continuosuly poulating the smae lists again and again the logic should be this that
+it should just show the flagged process at the instant like if number of flagged process the total flagged process is 18
+the this thng should be a18 rows too
+
+also confitrm one thing that the number of flag process in the dashboard is the sum of all teh falgged processes but in the single employee catalogue it should eb single
+moreover the serach button of employee should only be in the dashboard not in the employee catalogue
+it should not be dispayed there
+moreover in teh side bar the Employees button should show all the employees not link to teh catalogue page of the employee opened
+and the search bar shoul work there too
+so serach bar of the employees should be present only in the dashboard page header and the Employees page header only
+
+moreobver teh sidde bar has the button of generate report
+
+this button will generrte the report of the like whole company na in summarized for remove this button from there and move it
+where the label of Monitored systens is presnet exactly towards its right so just above teh employees

@@ -174,6 +174,24 @@ export const markNotificationAsRead = async (notificationId) => {
   }
 };
 
+export const markAllNotificationsRead = async () => {
+  try {
+    return await apiClient.post('/api/admin/notifications/read-all');
+  } catch (error) {
+    console.error("Error in markAllNotificationsRead:", error);
+    return null;
+  }
+};
+
+export const deleteAllNotifications = async () => {
+  try {
+    return await apiClient.delete('/api/admin/notifications/delete-all');
+  } catch (error) {
+    console.error("Error in deleteAllNotifications:", error);
+    return null;
+  }
+};
+
 // --- Gap Placeholder Endpoints ---
 // These endpoints are expected by the UI but may not be fully implemented in the backend yet.
 

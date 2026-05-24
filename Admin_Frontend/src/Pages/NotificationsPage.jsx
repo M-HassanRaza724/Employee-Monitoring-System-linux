@@ -1,7 +1,9 @@
 import { useOutletContext } from "react-router-dom";
 
 export default function NotificationsPage() {
-  const { notifications = [], markAsRead } = useOutletContext();
+  const { notifications = [], markAsRead, markAllAsRead, deleteAll } = useOutletContext();
+  const unreadCount = notifications.filter(n => !n.isRead).length;
+
   return (
     <>
       <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Notifications</h1>
@@ -11,6 +13,24 @@ export default function NotificationsPage() {
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.35em] text-slate-500 dark:text-slate-400">Notifications</p>
           <h2 className="mt-2 text-lg font-semibold text-slate-900 dark:text-slate-100">Recent Alerts</h2>
+        </div>
+        <div className="flex items-center gap-3">
+          {unreadCount > 0 && (
+            <button
+              onClick={markAllAsRead}
+              className="rounded-lg bg-blue-50 dark:bg-blue-900/30 px-4 py-2 text-sm font-semibold text-blue-600 dark:text-blue-400 transition hover:bg-blue-100 dark:hover:bg-blue-900/50"
+            >
+              Mark all as read
+            </button>
+          )}
+          {notifications.length > 0 && (
+            <button
+              onClick={deleteAll}
+              className="rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 px-4 py-2 text-sm font-semibold text-red-600 dark:text-red-400 transition hover:bg-red-100 dark:hover:bg-red-900/50"
+            >
+              Delete All
+            </button>
+          )}
         </div>
       </div>
 

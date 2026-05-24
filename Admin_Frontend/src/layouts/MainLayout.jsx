@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Outlet } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import Header from "../components/Header";
-import { fetchNotifications, markNotificationAsRead } from "../services/api";
+import { fetchNotifications, markNotificationAsRead, markAllNotificationsRead, deleteAllNotifications } from "../services/api";
 
 export default function MainLayout() {
   const [notifications, setNotifications] = useState([]);
@@ -81,6 +81,29 @@ export default function MainLayout() {
     }
   };
 
+  const markAllAsRead = async () => {
+    // Optimistic UI update
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+
+    try {
+      await markAllNotificationsRead();
+    } catch (err) {
+      // ignore failures
+    }
+  };
+
+  const deleteAll = async () => {
+    // Optimistic UI update
+    setNotifications([]);
+    previousNotificationCount.current = 0;
+
+    try {
+      await deleteAllNotifications();
+    } catch (err) {
+      // ignore failures
+    }
+  };
+
   const unreadCount = notifications.reduce((acc, n) => acc + (!n.isRead ? 1 : 0), 0);
 
   return (
@@ -98,8 +121,8 @@ export default function MainLayout() {
       
       <div className="min-h-screen flex flex-col w-full">
         <Header unreadCount={unreadCount} setIsSidebarOpen={setIsSidebarOpen} searchQuery={searchQuery} setSearchQuery={setSearchQuery} />
-        <main className="flex-1 px-10 py-8 text-slate-900 dark:text-slate-100">
-          <Outlet context={{ notifications, markAsRead, searchQuery }} />
+        <main className="flex-1 w-full p-4 lg:p-8 max-w-[1600px] mx-auto overflow-x-hidden pt-20">
+          <Outlet context={{ notifications, markAsRead, markAllAsRead, deleteAll, searchQuery }} />
         </main>
       </div>
 

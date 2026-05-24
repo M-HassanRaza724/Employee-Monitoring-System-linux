@@ -26,15 +26,6 @@ export default function Sidebar({ isOpen, setIsOpen, onGenerateReport }) {
       href: "/policies",
       icon: <Shield className="h-5 w-5" />,
     },
-    {
-      label: "Generate Report",
-      isAction: true,
-      icon: (
-        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 7h7l2 2h9v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
-        </svg>
-      ),
-    },
   ];
 
   return (

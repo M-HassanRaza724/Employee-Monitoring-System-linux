@@ -11,7 +11,8 @@ export default function App() {
       <Routes>
         <Route element={<MainLayout />}>
           <Route path="/" element={<Dashboard />} />
-          <Route path="/employees" element={<EmployeeScreen />} />
+          <Route path="/employees" element={<Dashboard />} />
+          <Route path="/employee-details" element={<EmployeeScreen />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/policies" element={<ProcessPoliciesPage />} />
         </Route>

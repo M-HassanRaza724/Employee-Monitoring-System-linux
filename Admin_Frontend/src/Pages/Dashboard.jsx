@@ -173,9 +173,23 @@ export default function Dashboard() {
 
       {/* Monitored Systems List */}
       <div>
-        <div className="mb-4">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-200">Monitored Systems</h2>
-          <p className="text-sm text-slate-500">Live status of active endpoint agents</p>
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-200">Monitored Systems</h2>
+            <p className="text-sm text-slate-500">Live status of active endpoint agents</p>
+          </div>
+          <button
+            onClick={() => {
+              // We will just invoke window.print() or download PDF if implemented globally
+              alert("Global Report Generation triggered!");
+            }}
+            className="flex items-center gap-2 rounded-lg border border-cyan-200 dark:border-cyan-900/30 bg-cyan-50 dark:bg-cyan-950/20 px-4 py-2 text-sm font-semibold text-cyan-600 dark:text-cyan-400 shadow-sm transition-all hover:bg-cyan-100 dark:hover:bg-cyan-900/40 hover:text-cyan-700 dark:hover:text-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 7h7l2 2h9v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+            </svg>
+            Generate Report
+          </button>
         </div>
 
         <div className="flex flex-col">
@@ -211,7 +225,7 @@ export default function Dashboard() {
               <SystemRow
                 key={system.id}
                 system={system}
-                onClick={() => navigate('/employees', { state: { selectedAgentId: system.id, selectedUser: system.hostname || system.ip_address } })}
+                onClick={() => navigate('/employee-details', { state: { selectedAgentId: system.id, selectedUser: system.hostname || system.ip_address } })}
               />
             ));
           })()}

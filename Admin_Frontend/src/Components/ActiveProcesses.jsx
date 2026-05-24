@@ -12,12 +12,20 @@ function parseEventData(eventData) {
     }
 }
 
+function formatTime(timestamp) {
+    if (!timestamp) return "Unknown";
+    const raw = String(timestamp);
+    const normalized = /[Zz]|[+-]\d{2}:\d{2}$/.test(raw) ? raw : raw + 'Z';
+    return new Date(normalized).toLocaleString();
+}
+
 export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen }) {
     const [processes, setProcesses] = useState([]);
     const [flaggedLogs, setFlaggedLogs] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [hasError, setHasError] = useState(false);
     const [killingPid, setKillingPid] = useState(null);
+    const [searchQuery, setSearchQuery] = useState("");
 
     useEffect(() => {
         let isMounted = true;
@@ -54,10 +62,31 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                     !String(log.event_data).toLowerCase().includes('notifier')
                 );
 
-                const deduplicatedFlagged = flagged.filter((log, index, arr) => {
-                    if (index === arr.length - 1) return true;
-                    const nextOldestLog = arr[index + 1];
-                    return log.event_data !== nextOldestLog.event_data;
+                let deduplicatedFlagged = flagged.map(log => {
+                    const parsedData = parseEventData(log.event_data);
+                    const msg = parsedData?.message || parsedData?.alert || parsedData?.reason || "";
+                    let processName = parsedData?.name || parsedData?.process_name || parsedData?.exe || parsedData?.executable;
+                    const pid = parsedData?.pid;
+                    if (!processName && msg) {
+                        const exeMatch = msg.match(/([\w\-. ]+\.exe)/i);
+                        if (exeMatch) processName = exeMatch[1].trim();
+                        else processName = msg;
+                    }
+                    return { ...log, processName, pid };
+                });
+
+                // Filter out historical logs of processes that have already been killed
+                if (latestProcesses.length > 0) {
+                    const activePids = new Set(latestProcesses.map(p => Number(p.pid)));
+                    deduplicatedFlagged = deduplicatedFlagged.filter(log => log.pid && activePids.has(Number(log.pid)));
+                }
+
+                // Prevent multiple historical logs for the same currently running PID
+                const seenPids = new Set();
+                deduplicatedFlagged = deduplicatedFlagged.filter(log => {
+                    if (seenPids.has(log.pid)) return false;
+                    seenPids.add(log.pid);
+                    return true;
                 });
 
                 if (isMounted) {
@@ -116,6 +145,16 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                     )}
                 </div>
                 
+                <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a]">
+                    <input
+                        type="text"
+                        placeholder="Search processes..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#090e17] px-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-colors"
+                    />
+                </div>
+                
                 <div className="flex-1 overflow-auto p-0 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 dark:[&::-webkit-scrollbar-thumb]:bg-slate-700">
                     {isLoading && processes.length === 0 ? (
                         <div className="flex flex-col items-center justify-center h-full text-slate-500">
@@ -131,7 +170,23 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                         <div className="flex flex-col items-center justify-center h-full text-slate-500">
                             <span>No processes currently captured.</span>
                         </div>
-                    ) : (
+                    ) : (() => {
+                        const filteredProcesses = processes.filter(proc => {
+                            const term = searchQuery.toLowerCase();
+                            const pName = String(proc.name || proc.process_name || "").toLowerCase();
+                            const pId = String(proc.pid || "");
+                            return pName.includes(term) || pId.includes(term);
+                        });
+                        
+                        if (filteredProcesses.length === 0) {
+                            return (
+                                <div className="flex flex-col items-center justify-center h-full text-slate-500 p-4 text-center">
+                                    <span>No active processes match your search.</span>
+                                </div>
+                            );
+                        }
+                        
+                        return (
                         <table className="w-full text-left text-sm table-fixed">
                             <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500">
                                 <tr>
@@ -141,7 +196,7 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                                {processes.map((proc, idx) => (
+                                {filteredProcesses.map((proc, idx) => (
                                     <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
                                         <td className="px-4 py-3 text-xs text-slate-500">{proc.pid}</td>
                                         <td className="px-4 py-3 font-mono text-xs font-medium text-slate-800 dark:text-slate-200 truncate max-w-[150px]">
@@ -160,7 +215,8 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                                 ))}
                             </tbody>
                         </table>
-                    )}
+                        );
+                    })()}
                 </div>
             </div>
 
@@ -182,7 +238,7 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                             <Loader2 className="h-6 w-6 animate-spin mb-2" />
                             <span>Loading alerts...</span>
                         </div>
-                    ) : flaggedLogs.length === 0 ? (
+                    ) : !(flaggedLogs.length > 0 && flaggedLogs[0].processName) ? (
                         <div className="flex flex-col items-center justify-center h-full text-emerald-600 dark:text-emerald-500">
                             <span className="bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2 rounded-full border border-emerald-200 dark:border-emerald-900/50 text-sm">
                                 No restricted applications detected.
@@ -245,7 +301,7 @@ export default function ActiveProcesses({ agentId, onFullScreen, isFullScreen })
                                             </p>
                                         )}
                                         <p className="text-[10px] text-slate-500 dark:text-slate-500 mt-2 uppercase tracking-wide">
-                                            Detected: {new Date(log.timestamp).toLocaleString()}
+                                            Detected: {formatTime(log.timestamp)}
                                         </p>
                                     </div>
                                 );

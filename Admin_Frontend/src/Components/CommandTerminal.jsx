@@ -86,10 +86,33 @@ export default function CommandTerminal({ agentId, onFullScreen, isFullScreen })
         };
     }, [agentId]);
 
+    const [cmdHistory, setCmdHistory] = useState([]);
+    const [historyIndex, setHistoryIndex] = useState(-1);
+    const timeoutRef = useRef(null);
+
     // Handle typing and sending new commands
     const handleKeyDown = async (e) => {
-        if (e.key === "Enter" && input.trim()) {
+        if (e.key === "ArrowUp") {
+            e.preventDefault();
+            if (cmdHistory.length > 0) {
+                const nextIdx = historyIndex + 1 < cmdHistory.length ? historyIndex + 1 : historyIndex;
+                setHistoryIndex(nextIdx);
+                setInput(cmdHistory[cmdHistory.length - 1 - nextIdx]);
+            }
+        } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            if (historyIndex > 0) {
+                const nextIdx = historyIndex - 1;
+                setHistoryIndex(nextIdx);
+                setInput(cmdHistory[cmdHistory.length - 1 - nextIdx]);
+            } else if (historyIndex === 0) {
+                setHistoryIndex(-1);
+                setInput("");
+            }
+        } else if (e.key === "Enter" && input.trim()) {
             const cmdString = input.trim();
+            setCmdHistory(prev => [...prev, cmdString]);
+            setHistoryIndex(-1);
             setInput("");
             setIsSubmitting(true);
 
@@ -97,17 +120,32 @@ export default function CommandTerminal({ agentId, onFullScreen, isFullScreen })
             setHistory(prev => [...prev, `${cwdPrefix} ${cmdString}`]);
             isScrolledUp.current = false; 
 
+            // 15-second timeout safeguard
+            if (timeoutRef.current) clearTimeout(timeoutRef.current);
+            timeoutRef.current = setTimeout(() => {
+                setIsSubmitting(false);
+                setHistory(prev => [...prev, `[SYSTEM ERROR] Command timed out after 15 seconds.`]);
+            }, 15000);
+
             try {
                 await issueRemoteCommand(agentId, cmdString);
             } catch (error) {
+                if (timeoutRef.current) clearTimeout(timeoutRef.current);
                 setHistory(prev => [...prev, `[SYSTEM ERROR] Failed to send command: ${error.message}`]);
                 setIsSubmitting(false);
             }
         }
     };
 
-    return (
-        <div className={`flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden ${isFullScreen ? 'h-full' : 'h-[400px]'}`}>
+    // Clear timeout if status changes externally
+    useEffect(() => {
+        if (!isSubmitting && timeoutRef.current) {
+            clearTimeout(timeoutRef.current);
+        }
+    }, [isSubmitting]);
+
+    const content = (
+        <div className={`flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden bg-slate-950 dark:bg-black ${isFullScreen ? 'w-full h-full' : 'h-[400px]'}`}>
             
             {/* Terminal Header */}
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 py-3 bg-slate-50 dark:bg-slate-900/50 shrink-0">
@@ -119,7 +157,7 @@ export default function CommandTerminal({ agentId, onFullScreen, isFullScreen })
                     </div>
                     <h3 className="ml-2 font-semibold text-slate-800 dark:text-slate-200">Remote Shell</h3>
                 </div>
-                {!isFullScreen && onFullScreen && (
+                {onFullScreen && (
                     <button onClick={() => onFullScreen('terminal')} className="text-slate-400 hover:text-slate-200 transition-colors">
                         <Maximize2 className="h-4 w-4" />
                     </button>
@@ -130,10 +168,10 @@ export default function CommandTerminal({ agentId, onFullScreen, isFullScreen })
             <div 
                 ref={scrollContainerRef}
                 onScroll={handleScroll}
-                className="flex-1 flex flex-col bg-slate-950 dark:bg-black p-4 font-mono text-sm text-emerald-500 overflow-y-auto [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-emerald-900/50"
+                className="flex-1 flex flex-col p-4 font-mono text-sm text-emerald-500 overflow-y-auto [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-emerald-900/50"
             >
                 {/* History Output Area */}
-                <div className="flex-1 flex flex-col justify-end space-y-1 pb-2">
+                <div className="flex flex-col space-y-1 pb-2">
                     {history.map((line, idx) => {
                         let textColorClass = "text-emerald-500/80"; 
                         
@@ -149,23 +187,46 @@ export default function CommandTerminal({ agentId, onFullScreen, isFullScreen })
                     })}
                 </div>
                 
+                {/* Spacer to push input to bottom if there's very little history */}
+                <div className="flex-1" />
+
                 {/* Input Field */}
                 <div className="mt-2 flex items-center gap-2 text-emerald-400 shrink-0">
-                    <span className="font-bold">{cwdPrefix}</span>
-                    <input
-                        type="text"
-                        value={input}
-                        onChange={(e) => setInput(e.target.value)}
-                        onKeyDown={handleKeyDown}
-                        disabled={isSubmitting || !agentId}
-                        className="flex-1 bg-transparent outline-none border-none text-emerald-300 placeholder-emerald-800/50 focus:ring-0"
-                        placeholder={!agentId ? "No agent selected..." : "Enter command..."}
-                        autoComplete="off"
-                        spellCheck="false"
-                    />
-                    {isSubmitting && <Loader2 className="h-4 w-4 animate-spin text-emerald-500/50" />}
+                    {!isSubmitting ? (
+                        <>
+                            <span className="font-bold">{cwdPrefix}</span>
+                            <input
+                                type="text"
+                                value={input}
+                                onChange={(e) => setInput(e.target.value)}
+                                onKeyDown={handleKeyDown}
+                                disabled={!agentId}
+                                className="flex-1 bg-transparent outline-none border-none text-emerald-300 placeholder-emerald-800/50 focus:ring-0"
+                                placeholder={!agentId ? "No agent selected..." : "Enter command..."}
+                                autoComplete="off"
+                                spellCheck="false"
+                            />
+                        </>
+                    ) : (
+                        <div className="flex items-center gap-2 text-emerald-500/50 animate-pulse">
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span className="text-sm italic">Executing remote command...</span>
+                        </div>
+                    )}
                 </div>
             </div>
         </div>
     );
+
+    if (isFullScreen) {
+        return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm">
+                <div className="relative w-full h-full max-w-5xl max-h-[90vh]">
+                    {content}
+                </div>
+            </div>
+        );
+    }
+
+    return content;
 }
