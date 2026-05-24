@@ -539,6 +539,140 @@ def extract_browser_history(hours_back=1):
             "error_message": str(e)
         }
 
+# ---------------------------------------------------------------------------
+# Session 0 Breakout (Service Process Orchestration)
+# ---------------------------------------------------------------------------
+wtsapi32 = ctypes.WinDLL("wtsapi32", use_last_error=True)
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+userenv  = ctypes.WinDLL("userenv", use_last_error=True)
+
+class STARTUPINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("lpReserved", wintypes.LPWSTR),
+        ("lpDesktop", wintypes.LPWSTR),
+        ("lpTitle", wintypes.LPWSTR),
+        ("dwX", wintypes.DWORD),
+        ("dwY", wintypes.DWORD),
+        ("dwXSize", wintypes.DWORD),
+        ("dwYSize", wintypes.DWORD),
+        ("dwXCountChars", wintypes.DWORD),
+        ("dwYCountChars", wintypes.DWORD),
+        ("dwFillAttribute", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("wShowWindow", wintypes.WORD),
+        ("cbReserved2", wintypes.WORD),
+        ("lpReserved2", ctypes.POINTER(ctypes.c_byte)),
+        ("hStdInput", wintypes.HANDLE),
+        ("hStdOutput", wintypes.HANDLE),
+        ("hStdError", wintypes.HANDLE),
+    ]
+
+class PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("hProcess", wintypes.HANDLE),
+        ("hThread", wintypes.HANDLE),
+        ("dwProcessId", wintypes.DWORD),
+        ("dwThreadId", wintypes.DWORD),
+    ]
+
+# Define argument types to prevent 64-bit pointer truncation crashes
+kernel32.WTSGetActiveConsoleSessionId.argtypes = []
+kernel32.WTSGetActiveConsoleSessionId.restype = wintypes.DWORD
+
+wtsapi32.WTSQueryUserToken.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+wtsapi32.WTSQueryUserToken.restype = wintypes.BOOL
+
+advapi32.DuplicateTokenEx.argtypes = [
+    wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
+    wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)
+]
+advapi32.DuplicateTokenEx.restype = wintypes.BOOL
+
+userenv.CreateEnvironmentBlock.argtypes = [ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.BOOL]
+userenv.CreateEnvironmentBlock.restype = wintypes.BOOL
+
+userenv.DestroyEnvironmentBlock.argtypes = [ctypes.c_void_p]
+userenv.DestroyEnvironmentBlock.restype = wintypes.BOOL
+
+advapi32.CreateProcessAsUserW.argtypes = [
+    wintypes.HANDLE, wintypes.LPCWSTR, wintypes.LPWSTR,
+    ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL,
+    wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+    ctypes.POINTER(STARTUPINFOW), ctypes.POINTER(PROCESS_INFORMATION)
+]
+advapi32.CreateProcessAsUserW.restype = wintypes.BOOL
+
+
+def launch_in_active_session(executable_path: str, arguments: str = "") -> bool:
+    """Launches a process in the active user's session (Session 1+).
+    
+    This function is designed to be called by a Session 0 SYSTEM service. It grabs
+    the active console session ID, extracts the logged-in user's token, duplicates
+    it, builds the user's environment block, and launches the process on their desktop.
+    """
+    if not hasattr(ctypes, "WinDLL"):
+        return False
+        
+    session_id = kernel32.WTSGetActiveConsoleSessionId()
+    if session_id == 0xFFFFFFFF:
+        return False # No active console session
+        
+    hToken = wintypes.HANDLE()
+    if not wtsapi32.WTSQueryUserToken(session_id, ctypes.byref(hToken)):
+        return False
+        
+    hTokenDuplicate = wintypes.HANDLE()
+    # MAXIMUM_ALLOWED = 0x02000000, SecurityIdentification = 2, TokenPrimary = 1
+    if not advapi32.DuplicateTokenEx(hToken, 0x02000000, None, 2, 1, ctypes.byref(hTokenDuplicate)):
+        kernel32.CloseHandle(hToken)
+        return False
+        
+    lpEnvironment = ctypes.c_void_p()
+    if not userenv.CreateEnvironmentBlock(ctypes.byref(lpEnvironment), hTokenDuplicate, False):
+        kernel32.CloseHandle(hTokenDuplicate)
+        kernel32.CloseHandle(hToken)
+        return False
+        
+    si = STARTUPINFOW()
+    si.cb = ctypes.sizeof(STARTUPINFOW)
+    # Target the interactive window station and desktop
+    si.lpDesktop = ctypes.c_wchar_p("winsta0\\default")
+    
+    pi = PROCESS_INFORMATION()
+    
+    cmd_line = f'"{executable_path}" {arguments}'.strip()
+    cmd_buffer = ctypes.create_unicode_buffer(cmd_line)
+    
+    # CREATE_UNICODE_ENVIRONMENT = 0x00000400, CREATE_NO_WINDOW = 0x08000000
+    flags = 0x00000400 | 0x08000000
+    
+    success = advapi32.CreateProcessAsUserW(
+        hTokenDuplicate,
+        None, # lpApplicationName
+        cmd_buffer, # lpCommandLine
+        None, # lpProcessAttributes
+        None, # lpThreadAttributes
+        False, # bInheritHandles
+        flags, # dwCreationFlags
+        lpEnvironment,
+        None, # lpCurrentDirectory
+        ctypes.byref(si),
+        ctypes.byref(pi)
+    )
+    
+    # Critical Memory Cleanup
+    userenv.DestroyEnvironmentBlock(lpEnvironment)
+    kernel32.CloseHandle(hTokenDuplicate)
+    kernel32.CloseHandle(hToken)
+    
+    if success:
+        kernel32.CloseHandle(pi.hProcess)
+        kernel32.CloseHandle(pi.hThread)
+        
+    return bool(success)
+
+
 # --- Local Testing Block ---
 if __name__ == "__main__":
     import pprint

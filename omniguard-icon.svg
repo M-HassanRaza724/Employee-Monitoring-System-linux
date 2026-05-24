@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Background gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#1a2535;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#0d1520;stop-opacity:1" />
+    </linearGradient>
+
+    <!-- Shield gradient -->
+    <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#1e3050;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#0f2040;stop-opacity:1" />
+    </linearGradient>
+
+    <!-- Teal glow gradient for eye -->
+    <radialGradient id="eyeGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" style="stop-color:#00ffb3;stop-opacity:1" />
+      <stop offset="60%" style="stop-color:#00e5a0;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#00b87a;stop-opacity:0" />
+    </radialGradient>
+
+    <!-- Teal gradient for iris -->
+    <radialGradient id="irisGrad" cx="40%" cy="35%" r="60%">
+      <stop offset="0%" style="stop-color:#00ffca;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#008c5e;stop-opacity:1" />
+    </radialGradient>
+
+    <!-- Outer glow filter -->
+    <filter id="tealGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+
+    <!-- Shield glow filter -->
+    <filter id="shieldGlow" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="4" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+
+    <!-- Soft glow for iris ring -->
+    <filter id="irisGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="6" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+
+    <!-- Clip path for rounded square background -->
+    <clipPath id="roundedBg">
+      <rect x="0" y="0" width="512" height="512" rx="96" ry="96"/>
+    </clipPath>
+
+    <!-- Clip for shield interior -->
+    <clipPath id="shieldClip">
+      <path d="M256 90 L390 145 L390 270 Q390 360 256 430 Q122 360 122 270 L122 145 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Rounded square background -->
+  <rect x="0" y="0" width="512" height="512" rx="96" ry="96" fill="url(#bgGrad)"/>
+
+  <!-- Subtle grid lines for tech feel -->
+  <g opacity="0.04" stroke="#00e5a0" stroke-width="1" clip-path="url(#roundedBg)">
+    <line x1="0" y1="128" x2="512" y2="128"/>
+    <line x1="0" y1="256" x2="512" y2="256"/>
+    <line x1="0" y1="384" x2="512" y2="384"/>
+    <line x1="128" y1="0" x2="128" y2="512"/>
+    <line x1="256" y1="0" x2="256" y2="512"/>
+    <line x1="384" y1="0" x2="384" y2="512"/>
+  </g>
+
+  <!-- Outer teal ring glow (behind shield) -->
+  <circle cx="256" cy="256" r="185" fill="none" stroke="#00e5a0" stroke-width="1" opacity="0.12"/>
+  <circle cx="256" cy="256" r="195" fill="none" stroke="#00e5a0" stroke-width="0.5" opacity="0.07"/>
+
+  <!-- Shield body -->
+  <path d="M256 82 L396 140 L396 272 Q396 368 256 440 Q116 368 116 272 L116 140 Z"
+        fill="url(#shieldGrad)" stroke="#1e3a5f" stroke-width="2"/>
+
+  <!-- Shield border teal glow -->
+  <path d="M256 82 L396 140 L396 272 Q396 368 256 440 Q116 368 116 272 L116 140 Z"
+        fill="none" stroke="#00e5a0" stroke-width="2.5" opacity="0.7" filter="url(#shieldGlow)"/>
+
+  <!-- Inner shield face (darker inset) -->
+  <path d="M256 112 L370 158 L370 268 Q370 346 256 408 Q142 346 142 268 L142 158 Z"
+        fill="#0b1825" opacity="0.7"/>
+
+  <!-- Scan line effect inside shield -->
+  <g clip-path="url(#shieldClip)" opacity="0.06">
+    <line x1="116" y1="170" x2="396" y2="170" stroke="#00e5a0" stroke-width="1"/>
+    <line x1="116" y1="200" x2="396" y2="200" stroke="#00e5a0" stroke-width="1"/>
+    <line x1="116" y1="230" x2="396" y2="230" stroke="#00e5a0" stroke-width="1"/>
+    <line x1="116" y1="260" x2="396" y2="260" stroke="#00e5a0" stroke-width="1"/>
+    <line x1="116" y1="290" x2="396" y2="290" stroke="#00e5a0" stroke-width="1"/>
+    <line x1="116" y1="320" x2="396" y2="320" stroke="#00e5a0" stroke-width="1"/>
+    <line x1="116" y1="350" x2="396" y2="350" stroke="#00e5a0" stroke-width="1"/>
+    <line x1="116" y1="380" x2="396" y2="380" stroke="#00e5a0" stroke-width="1"/>
+  </g>
+
+  <!-- EYE shape - outer whites (teal tinted) -->
+  <ellipse cx="256" cy="258" rx="95" ry="58" fill="#081420"/>
+  <path d="M161 258 Q256 178 351 258 Q256 338 161 258 Z" fill="#081420"/>
+
+  <!-- Eye highlight rim -->
+  <path d="M161 258 Q256 178 351 258 Q256 338 161 258 Z"
+        fill="none" stroke="#00e5a0" stroke-width="2" opacity="0.9" filter="url(#tealGlow)"/>
+
+  <!-- Iris outer glow -->
+  <circle cx="256" cy="258" r="46" fill="#00e5a0" opacity="0.18" filter="url(#irisGlow)"/>
+
+  <!-- Iris -->
+  <circle cx="256" cy="258" r="42" fill="url(#irisGrad)"/>
+
+  <!-- Iris inner dark ring -->
+  <circle cx="256" cy="258" r="42" fill="none" stroke="#00ffb3" stroke-width="2" opacity="0.6"/>
+
+  <!-- Pupil (deep dark center) -->
+  <circle cx="256" cy="258" r="22" fill="#040d16"/>
+
+  <!-- Pupil inner ring teal -->
+  <circle cx="256" cy="258" r="22" fill="none" stroke="#00e5a0" stroke-width="1.5" opacity="0.5"/>
+
+  <!-- Pupil highlight dot -->
+  <circle cx="264" cy="250" r="7" fill="#00ffca" opacity="0.85"/>
+  <circle cx="264" cy="250" r="3.5" fill="#ffffff" opacity="0.9"/>
+
+  <!-- Small secondary highlight -->
+  <circle cx="249" cy="265" r="2.5" fill="#00e5a0" opacity="0.5"/>
+
+  <!-- Iris detail lines (like a real iris) -->
+  <g stroke="#00b87a" stroke-width="0.8" opacity="0.4">
+    <line x1="256" y1="216" x2="256" y2="236"/>
+    <line x1="256" y1="280" x2="256" y2="300"/>
+    <line x1="214" y1="258" x2="234" y2="258"/>
+    <line x1="278" y1="258" x2="298" y2="258"/>
+    <line x1="227" y1="229" x2="241" y2="243"/>
+    <line x1="271" y1="273" x2="285" y2="287"/>
+    <line x1="285" y1="229" x2="271" y2="243"/>
+    <line x1="241" y1="273" x2="227" y2="287"/>
+  </g>
+
+  <!-- Shield top decorative notch / crest line -->
+  <line x1="256" y1="82" x2="256" y2="112" stroke="#00e5a0" stroke-width="2" opacity="0.5"/>
+
+  <!-- Corner bracket accents on shield (tech feel) -->
+  <g stroke="#00e5a0" stroke-width="2" fill="none" opacity="0.5">
+    <!-- top-left -->
+    <polyline points="152,175 140,175 140,190"/>
+    <!-- top-right -->
+    <polyline points="360,175 372,175 372,190"/>
+    <!-- bottom hint -->
+    <polyline points="200,390 190,396 184,408"/>
+    <polyline points="312,390 322,396 328,408"/>
+  </g>
+
+  <!-- Subtle outer edge vignette ring on full icon -->
+  <rect x="0" y="0" width="512" height="512" rx="96" ry="96"
+        fill="none" stroke="#00e5a0" stroke-width="3" opacity="0.25"/>
+</svg>
