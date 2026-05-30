@@ -109,3 +109,15 @@ notifier_ui.dist/
 
 notifier_ui.build/
 **/notifier_ui.build/
+
+service_watchdog.dist/
+**/service_watchdog.dist/
+
+service_watchdog.build/
+**/service_watchdog.build/
+
+main.build/
+**/main.build/
+
+main.dist/
+**/main.dist/
