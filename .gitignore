@@ -101,23 +101,23 @@ lerna-debug.log*
 
 
 # =========================
-# notifier_ui build
+# Executables & Builds
 # =========================
+build/
+**/build/
+dist/
+**/dist/
+*.spec
+**/*.spec
 
-notifier_ui.dist/
-**/notifier_ui.dist/
+# =========================
+# Deployment
+# =========================
+Deployment/Output/
+**/Deployment/Output/
 
-notifier_ui.build/
-**/notifier_ui.build/
-
-service_watchdog.dist/
-**/service_watchdog.dist/
-
-service_watchdog.build/
-**/service_watchdog.build/
-
-main.build/
-**/main.build/
-
-main.dist/
-**/main.dist/
+# =========================
+# Temp
+# =========================
+delete
+stop

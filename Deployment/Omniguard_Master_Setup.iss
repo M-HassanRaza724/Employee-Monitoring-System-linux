@@ -1,7 +1,7 @@
 [Setup]
 AppName=OmniGuard Enterprise
 AppVersion=1.0
-DefaultDirName={autopf}\OmniGuard
+DefaultDirName={commonappdata}\OmniGuard
 DefaultGroupName=OmniGuard
 UninstallDisplayIcon={app}\omniguard.ico
 SetupIconFile=..\Employee_Endpoint\omniguard.ico
@@ -20,6 +20,9 @@ Name: "employee"; Description: "Employee Endpoint Sensor"
 Name: "admin_comp"; Description: "Admin Server and Dashboard"; Types: admin
 Name: "employee_comp"; Description: "Background Sensor Service"; Types: employee
 
+[Dirs]
+Name: "{app}"; Permissions: users-modify
+
 [Files]
 ; The shared icon file
 Source: "..\Employee_Endpoint\omniguard.ico"; DestDir: "{app}"; Flags: ignoreversion
@@ -28,9 +31,9 @@ Source: "..\Employee_Endpoint\omniguard.ico"; DestDir: "{app}"; Flags: ignorever
 Source: "..\Admin_Backend\main.dist\*"; DestDir: "{app}\Admin"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: admin_comp
 
 ; 2. Employee Sensor Payload
-Source: "..\Employee_Endpoint\service_watchdog.dist\*"; DestDir: "{app}\Employee"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: employee_comp
-Source: "..\Employee_Endpoint\config.ini"; DestDir: "{app}\Employee"; Flags: ignoreversion; Components: employee_comp
-Source: "..\Employee_Endpoint\notifier_ui.dist\*"; DestDir: "{app}\Employee\UI_Module"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: employee_comp
+Source: "..\Employee_Endpoint\dist\service_watchdog\*"; DestDir: "{app}\Employee"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: employee_comp
+Source: "..\Employee_Endpoint\config.ini"; DestDir: "{app}\Employee\_secure_data"; Flags: ignoreversion; Components: employee_comp
+Source: "..\Employee_Endpoint\dist\notifier_ui\*"; DestDir: "{app}\Employee\UI_Module"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: employee_comp
 
 [Icons]
 ; Creates a desktop shortcut for the Admin Server with the custom Icon

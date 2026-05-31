@@ -21,7 +21,6 @@ main.py
 
 if %ERRORLEVEL% neq 0 (
     echo [ERROR] Nuitka compilation FAILED with exit code %ERRORLEVEL%.
-    pause
     exit /b %ERRORLEVEL%
 )
 

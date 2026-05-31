@@ -29,7 +29,7 @@ def get_app_dir() -> str:
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
 
-_CONFIG_PATH: str = os.path.join(get_app_dir(), "config.ini")
+_CONFIG_PATH: str = os.path.join(get_app_dir(), "_secure_data", "config.ini")
 
 _DEFAULT_SERVER_PORT: int = 8000
 _UDP_DISCOVERY_PORT: int = 9999

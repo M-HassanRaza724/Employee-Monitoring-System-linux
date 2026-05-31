@@ -186,9 +186,15 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                 "timestamp": time.time()
             })
 
+        def clipboard_polling_loop():
+            while not self.clipboard_stop_event.is_set():
+                res = monitoring_core.get_clipboard_from_ui()
+                if res and res.get("changed"):
+                    clipboard_callback(res.get("text", ""))
+                self.clipboard_stop_event.wait(1.0)
+
         self.clipboard_thread = threading.Thread(
-            target=monitoring_core.monitor_clipboard,
-            args=(clipboard_callback, 1.0, self.clipboard_stop_event),
+            target=clipboard_polling_loop,
             name="ServiceClipboardMonitor",
             daemon=True
         )
@@ -327,14 +333,11 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 
                 if not notifier_running:
                     self.logger.warning("[Service] UI Tamper detected: notifierUI.exe is not running.")
-                    # local_storage.enqueue_telemetry_log({
-                    #     "event_type": "Flagged_Process",
-                    #     "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
-                    #     "timestamp": cycle_start
-                    # })
                     local_storage.enqueue_telemetry_log({
-                        "event_type": "System_Error",  # <--- Changed from Flagged_Process
-                        "payload": {"message": "Notifier UI process was missing and has been restarted."},
+                        "event_type": "System_Error",
+                        "payload": {
+                            "message": "Notifier UI process was missing and has been restarted (UI Tampering)."
+                        },
                         "timestamp": int(time.time())
                     })
                     
@@ -359,9 +362,16 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                         success = monitoring_core.launch_in_active_session(sys.executable, f'"{py_path}"')
                         
                     if success:
-                        self.logger.info("[Service] Successfully restarted notifier UI.")
+                        self.logger.info("[Service] UI process successfully re-launched.")
+                        time.sleep(2)  # Give the UI 2 seconds to boot the RPC server
+                        try:
+                            from multiprocessing.connection import Client
+                            with Client(('localhost', 40404), authkey=b'omniguard_secret') as conn:
+                                conn.send('toast_tamper')
+                        except Exception as e:
+                            self.logger.error(f"[Service] Failed to trigger tamper toast: {e}")
                     else:
-                        self.logger.error("[Service] Failed to restart notifier UI (Session 0 Breakout failed).")
+                        self.logger.error("[Service] Failed to re-launch UI process in the active session.")
 
                 drives = monitoring_core.detect_current_drives()
                 peripherals = monitoring_core.detect_peripheral_drives(drives)
