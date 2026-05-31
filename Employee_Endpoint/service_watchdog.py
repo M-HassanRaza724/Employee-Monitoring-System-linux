@@ -33,12 +33,16 @@ def _ensure_module_path() -> None:
 
 _ensure_module_path()
 
+# Ensure the log directory exists before setting up the FileHandler!
+log_dir = r"C:\ProgramData\EnterpriseMonitorAgent"
+os.makedirs(log_dir, exist_ok=True)
+
 # Setup File & Event Logging for SYSTEM context
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - [%(name)s] - %(message)s',
     handlers=[
-        logging.FileHandler(r"C:\ProgramData\EnterpriseMonitorAgent\endpoint_service.log", encoding="utf-8"),
+        logging.FileHandler(os.path.join(log_dir, "endpoint_service.log"), encoding="utf-8"),
     ]
 )
 logger = logging.getLogger("WatchdogService")
@@ -182,9 +186,15 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                 "timestamp": time.time()
             })
 
+        def clipboard_polling_loop():
+            while not self.clipboard_stop_event.is_set():
+                res = monitoring_core.get_clipboard_from_ui()
+                if res and res.get("changed"):
+                    clipboard_callback(res.get("text", ""))
+                self.clipboard_stop_event.wait(1.0)
+
         self.clipboard_thread = threading.Thread(
-            target=monitoring_core.monitor_clipboard,
-            args=(clipboard_callback, 1.0, self.clipboard_stop_event),
+            target=clipboard_polling_loop,
             name="ServiceClipboardMonitor",
             daemon=True
         )
@@ -323,20 +333,26 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 
                 if not notifier_running:
                     self.logger.warning("[Service] UI Tamper detected: notifierUI.exe is not running.")
-                    # local_storage.enqueue_telemetry_log({
-                    #     "event_type": "Flagged_Process",
-                    #     "payload": {"message": "notifierUI.exe is missing from the process list (UI Tampering)"},
-                    #     "timestamp": cycle_start
-                    # })
                     local_storage.enqueue_telemetry_log({
-                        "event_type": "System_Error",  # <--- Changed from Flagged_Process
-                        "payload": {"message": "Notifier UI process was missing and has been restarted."},
+                        "event_type": "System_Error",
+                        "payload": {
+                            "message": "Notifier UI process was missing and has been restarted (UI Tampering)."
+                        },
                         "timestamp": int(time.time())
                     })
                     
-                    # Auto-Restart in Session 1
-                    exe_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifier_ui.dist", "notifier_ui.exe")
-                    py_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notifier_ui.py")
+                    # Fix pathing for PyInstaller and Inno Setup structure
+                    def get_app_dir() -> str:
+                        if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+                            return os.path.dirname(sys.executable)
+                        return os.path.dirname(os.path.abspath(__file__))
+
+                    app_dir = get_app_dir()
+                    # When deployed by Inno Setup, the UI is in "UI_Module". During dev, it's "notifier_ui.dist".
+                    ui_folder = "UI_Module" if os.path.exists(os.path.join(app_dir, "UI_Module")) else "notifier_ui.dist"
+                    
+                    exe_path = os.path.join(app_dir, ui_folder, "notifier_ui.exe")
+                    py_path = os.path.join(app_dir, "notifier_ui.py")
                     
                     self.logger.info("[Service] Attempting to auto-restart UI in the active user session...")
                     if os.path.exists(exe_path):
@@ -346,9 +362,16 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
                         success = monitoring_core.launch_in_active_session(sys.executable, f'"{py_path}"')
                         
                     if success:
-                        self.logger.info("[Service] Successfully restarted notifier UI.")
+                        self.logger.info("[Service] UI process successfully re-launched.")
+                        time.sleep(2)  # Give the UI 2 seconds to boot the RPC server
+                        try:
+                            from multiprocessing.connection import Client
+                            with Client(('localhost', 40404), authkey=b'omniguard_secret') as conn:
+                                conn.send('toast_tamper')
+                        except Exception as e:
+                            self.logger.error(f"[Service] Failed to trigger tamper toast: {e}")
                     else:
-                        self.logger.error("[Service] Failed to restart notifier UI (Session 0 Breakout failed).")
+                        self.logger.error("[Service] Failed to re-launch UI process in the active session.")
 
                 drives = monitoring_core.detect_current_drives()
                 peripherals = monitoring_core.detect_peripheral_drives(drives)
@@ -513,7 +536,19 @@ class EndpointWatchdogService(win32serviceutil.ServiceFramework):
 
 def main() -> None:
     """Entry point."""
-    win32serviceutil.HandleCommandLine(EndpointWatchdogService)
+    if len(sys.argv) == 1:
+        # When started by Windows Service Control Manager, sys.argv is empty.
+        # win32serviceutil.HandleCommandLine does NOT work inside compiled executables.
+        # We MUST manually initialize and dispatch the service!
+        try:
+            servicemanager.Initialize()
+            servicemanager.PrepareToHostSingle(EndpointWatchdogService)
+            servicemanager.StartServiceCtrlDispatcher()
+        except Exception as e:
+            logger.error("Failed to start service dispatcher: %s", e)
+    else:
+        # If run with arguments (like 'install', 'debug', 'start'), use standard HandleCommandLine
+        win32serviceutil.HandleCommandLine(EndpointWatchdogService)
 
 
 if __name__ == "__main__":

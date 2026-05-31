@@ -1,5 +1,6 @@
 import logging
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 import models
 from database import engine, Base
@@ -159,6 +160,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+os.makedirs("uploads", exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 # Connect the agent router we just built
@@ -167,10 +169,52 @@ app.include_router(dashboard.router)
 app.include_router(notifications.router)
 app.include_router(remote_control.router)
 
-@app.get("/")
-def root():
-    return {"status": "Active", "message": "C2 Server is listening."}
-
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+# ── Serve React Frontend (SPA) ────────────────────────────────────────────────
+# In raw python, it looks in Admin_Frontend/dist. When compiled, it looks in the local 'frontend' folder.
+frontend_dist = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend")
+if not os.path.exists(frontend_dist):
+    frontend_dist = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Admin_Frontend", "dist")
+
+if os.path.exists(os.path.join(frontend_dist, "assets")):
+    app.mount("/assets", StaticFiles(directory=os.path.join(frontend_dist, "assets")), name="assets")
+
+@app.get("/{catchall:path}")
+def serve_react_app(catchall: str):
+    # Do not intercept API or uploads
+    if catchall.startswith("api/") or catchall.startswith("uploads/"):
+        return {"error": "Not found"}
+        
+    file_path = os.path.join(frontend_dist, catchall)
+    index_file = os.path.join(frontend_dist, "index.html")
+    
+    # Serve static files (like favicon.ico, images in public folder)
+    if catchall and os.path.isfile(file_path):
+        return FileResponse(file_path)
+        
+    # Serve index.html for all other routes (React Router handles the rest)
+    if os.path.exists(index_file):
+        return FileResponse(index_file)
+        
+    return {"status": "Active", "message": "C2 Server is listening (Frontend not built)."}
+
+# ── Entry Point for Nuitka Standalone Executable ──────────────────────────────
+if __name__ == "__main__":
+    import uvicorn
+    import webbrowser
+    import threading
+    import time
+    
+    def open_browser():
+        time.sleep(2) # Give Uvicorn a 2-second head start to bind to the port
+        webbrowser.open("http://localhost:8000")
+        
+    # Start the browser auto-launch thread
+    threading.Thread(target=open_browser, daemon=True).start()
+
+    # When double-clicking the compiled .exe, it will automatically start the server
+    logger.info("Starting Uvicorn Server on 0.0.0.0:8000...")
+    uvicorn.run(app, host="0.0.0.0", port=8000)

@@ -7,6 +7,7 @@ cryptographic signatures or hashes, and is entirely free of telemetry schema def
 
 from __future__ import annotations
 import os
+import sys
 import time
 import socket
 import hmac
@@ -22,9 +23,13 @@ class StaleIdentityError(Exception):
     """Custom exception raised when the backend rejects the agent identity with an HTTP 404."""
     pass
 
-_CONFIG_PATH: str = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "config.ini"
-)
+def get_app_dir() -> str:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        # PyInstaller bundled executable directory
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+_CONFIG_PATH: str = os.path.join(get_app_dir(), "_secure_data", "config.ini")
 
 _DEFAULT_SERVER_PORT: int = 8000
 _UDP_DISCOVERY_PORT: int = 9999
