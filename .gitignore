@@ -121,3 +121,11 @@ Deployment/Output/
 # =========================
 delete
 stop
+
+*.db
+*.db-shm
+*.db-wal
+*.log
+config.ini
+.env
+.env.txt

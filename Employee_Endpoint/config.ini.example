@@ -1,0 +1,11 @@
+[Server]
+url = http://192.168.1.X:8000
+port = 8000
+
+[Discovery]
+last_known_ip = 192.168.1.X
+dns_hostname = YOUR_HOSTNAME
+udp_port = 9999
+
+[Security]
+discovery_key = "YOUR_SECURE_KEY_HERE"
