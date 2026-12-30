@@ -129,3 +129,8 @@ stop
 config.ini
 .env
 .env.txt
+
+# =========================
+# Docs
+# =========================
+docs/prompts/

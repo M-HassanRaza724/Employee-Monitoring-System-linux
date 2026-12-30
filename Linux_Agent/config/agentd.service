@@ -1,0 +1,23 @@
+[Unit]
+Description=OmniGuard Linux Endpoint Telemetry and Control Daemon (agentd)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/agentd --foreground --ipc-key-path /run/agentd/ipc.key
+RuntimeDirectory=agentd
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=3
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+# Phase 1 runs as root only when full kill/setpriority/chmod/chown/DMI access is required.
+# Capabilities to tighten in deployment hardening: CAP_KILL CAP_SYS_NICE CAP_CHOWN CAP_FOWNER
+
+[Install]
+WantedBy=multi-user.target

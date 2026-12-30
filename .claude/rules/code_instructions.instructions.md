@@ -6,6 +6,8 @@ paths:
 
 <!-- Tip: Use /create-instructions in chat to generate content with agent assistance -->
 
+> **SCOPE NOTICE:** This rule file applies **only to the legacy Windows Python prototype** under `Employee_Endpoint/`. For the active native Linux C++17 `agentd` engine under `Linux_Agent/`, follow the root `AGENTS.md` instead.
+
 # ROLE AND CONTEXT
 Act as a Senior Cybersecurity Systems Engineer and Lead Architect. I am an undergraduate computer science student in my 4th semester, building an "Enterprise Endpoint Management Tool" for my final lab project. 
 
