@@ -129,6 +129,7 @@ json build_process_snapshot_log(const TelemetrySnapshot& snap) {
             {"state", std::string(1, p.state)},
             {"nice", p.nice_val},
             {"rss_kb", p.rss_kb},
+            {"memory", std::to_string(p.rss_kb) + " KB"},
         });
     }
 
@@ -153,7 +154,10 @@ json build_process_snapshot_log(const TelemetrySnapshot& snap) {
 json build_event_log(const EventMessage& msg) {
     // Admin_Backend stores Log.event_type as SQLEnum(LogEventType).
     // Valid uppercase member names include PROCESS_SNAPSHOT, USB_EVENT, SYSTEM_ERROR.
+    std::string summary(msg.summary);
     if (static_cast<EventCategory>(msg.category) == EventCategory::kUsbEvent) {
+        // Align with Admin_Frontend/src/Components/LogsTable.jsx mapDrive():
+        // reads path/letter, name/label, and type/drive_type on each peripheral entry.
         return {
             {"event_type", "USB_EVENT"},
             {"timestamp", static_cast<double>(msg.timestamp_sec)},
@@ -162,12 +166,19 @@ json build_event_log(const EventMessage& msg) {
                 {"severity", msg.severity},
                 {"sequence", msg.sequence},
                 {"peripherals", json::array({
-                    {{"summary", std::string(msg.summary)}},
+                    {
+                        {"path", summary},
+                        {"name", std::string(msg.source)},
+                        {"type", "usb_uevent"},
+                        {"summary", summary},
+                    },
                 })},
             }},
         };
     }
 
+    // Include "content" so LogsTable.jsx General Live Feed renders readable text
+    // instead of falling back to JSON.stringify(parsed).
     return {
         {"event_type", "SYSTEM_ERROR"},
         {"timestamp", static_cast<double>(msg.timestamp_sec)},
@@ -176,7 +187,8 @@ json build_event_log(const EventMessage& msg) {
             {"source", std::string(msg.source)},
             {"severity", msg.severity},
             {"sequence", msg.sequence},
-            {"summary", std::string(msg.summary)},
+            {"content", "[" + std::string(category_name(msg.category)) + "] " + summary},
+            {"summary", summary},
         }},
     };
 }
