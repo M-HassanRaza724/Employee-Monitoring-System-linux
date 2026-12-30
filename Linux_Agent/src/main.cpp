@@ -150,7 +150,9 @@ pid_t spawn_worker(const WorkerSlot& slot, const agentd::WorkerConfig& cfg) {
 
 void print_usage(const char* prog) {
     std::fprintf(stderr,
-                 "Usage: %s [--foreground | --daemon] [--ipc-key-path <path>] [--watch-dir <path>]\n",
+                 "Usage: %s [--foreground | --daemon] [--ipc-key-path <path>] "
+                 "[--watch-dir <path>] [--server-url <url>] [--agent-id-file <path>] "
+                 "[--discover] [--discovery-key <secret>]\n",
                  prog);
 }
 
@@ -313,7 +315,15 @@ int main(int argc, char* argv[]) {
     agentd::WorkerConfig cfg {
         agentd::kDefaultIpcKeyPath,
         agentd::kDefaultWatchDir,
+        agentd::kDefaultServerUrl,
+        agentd::kDefaultAgentIdFile,
+        "",
+        false,
     };
+
+    if (const char* env_key = std::getenv("AGENTD_DISCOVERY_KEY")) {
+        cfg.discovery_secret = env_key;
+    }
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--foreground") == 0) {
@@ -332,6 +342,26 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             cfg.watch_dir = argv[++i];
+        } else if (std::strcmp(argv[i], "--server-url") == 0) {
+            if (i + 1 >= argc) {
+                print_usage(argv[0]);
+                return 1;
+            }
+            cfg.server_url = argv[++i];
+        } else if (std::strcmp(argv[i], "--agent-id-file") == 0) {
+            if (i + 1 >= argc) {
+                print_usage(argv[0]);
+                return 1;
+            }
+            cfg.agent_id_file = argv[++i];
+        } else if (std::strcmp(argv[i], "--discovery-key") == 0) {
+            if (i + 1 >= argc) {
+                print_usage(argv[0]);
+                return 1;
+            }
+            cfg.discovery_secret = argv[++i];
+        } else if (std::strcmp(argv[i], "--discover") == 0) {
+            cfg.use_discovery = true;
         } else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
             return 0;
@@ -343,8 +373,9 @@ int main(int argc, char* argv[]) {
 
     if (run_as_daemon) {
         // Resolve relative paths before daemonize() calls chdir("/").
-        cfg.ipc_key_path = resolve_key_path_before_chdir(cfg.ipc_key_path);
-        cfg.watch_dir    = resolve_key_path_before_chdir(cfg.watch_dir);
+        cfg.ipc_key_path  = resolve_key_path_before_chdir(cfg.ipc_key_path);
+        cfg.watch_dir     = resolve_key_path_before_chdir(cfg.watch_dir);
+        cfg.agent_id_file = resolve_key_path_before_chdir(cfg.agent_id_file);
         if (!daemonize()) {
             agentd::log::error("supervisor",
                                std::string("daemonize() failed: ") + std::strerror(errno));

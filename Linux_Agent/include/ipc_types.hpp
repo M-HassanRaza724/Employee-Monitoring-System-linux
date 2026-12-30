@@ -20,6 +20,16 @@ constexpr const char* kDefaultIpcKeyPath = "./.agentd.ipc";
 // Default directory watched by worker_events via inotify.
 constexpr const char* kDefaultWatchDir = "/tmp/agentd_watch";
 
+// Default C2 backend URL and persisted agent ID path.
+constexpr const char* kDefaultServerUrl   = "http://127.0.0.1:8000";
+constexpr const char* kDefaultAgentIdFile = "./.agentd.id";
+
+// Stage-3 UDP C2_AUTH discovery port.
+constexpr int kDiscoveryPort = 9999;
+
+// Number of worker slots tracked in SHM for self-protection guardrails.
+constexpr std::size_t kWorkerCount = 3;
+
 // Maximum number of process entries stored in SharedState.
 constexpr std::size_t kMaxProcesses = 256;
 
@@ -71,6 +81,8 @@ static_assert(std::is_trivially_copyable_v<TelemetrySnapshot>,
 // Root layout mapped into System V Shared Memory.
 struct SharedState {
     std::uint64_t     dropped_events;
+    std::int32_t      worker_pids[kWorkerCount];
+    std::int32_t      reserved;
     TelemetrySnapshot telemetry;
 };
 

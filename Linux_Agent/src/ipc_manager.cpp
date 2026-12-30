@@ -293,6 +293,27 @@ bool IpcManager::increment_dropped_events(const volatile sig_atomic_t& stop_flag
     return unlock_sem();
 }
 
+bool IpcManager::set_worker_pid(std::size_t slot,
+                                std::int32_t pid,
+                                const volatile sig_atomic_t& stop_flag) {
+    if (shared_ == nullptr || slot >= kWorkerCount || !lock_sem(stop_flag)) {
+        return false;
+    }
+    shared_->worker_pids[slot] = pid;
+    return unlock_sem();
+}
+
+bool IpcManager::get_worker_pids(std::int32_t out_pids[kWorkerCount],
+                                 const volatile sig_atomic_t& stop_flag) {
+    if (shared_ == nullptr || !lock_sem(stop_flag)) {
+        return false;
+    }
+    for (std::size_t i = 0; i < kWorkerCount; ++i) {
+        out_pids[i] = shared_->worker_pids[i];
+    }
+    return unlock_sem();
+}
+
 IpcStatus IpcManager::send_event_nowait(const EventMessage& msg) {
     while (::msgsnd(msg_id_, &msg, kEventPayloadSize, IPC_NOWAIT) == -1) {
         if (errno == EINTR) {

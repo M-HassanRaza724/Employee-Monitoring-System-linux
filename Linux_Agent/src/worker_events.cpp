@@ -249,6 +249,7 @@ int run_events_worker(const WorkerConfig& cfg,
         log::error("worker_events", "failed to attach to IPC");
         return 1;
     }
+    ipc.set_worker_pid(1, static_cast<std::int32_t>(::getpid()), stop_flag);
 
     if (!ensure_watch_dir(cfg.watch_dir)) {
         ipc.detach();

@@ -134,3 +134,11 @@ config.ini
 # Docs
 # =========================
 docs/prompts/
+
+# =========================
+# Linux_Agent build & runtime files
+# =========================
+Linux_Agent/build/
+Linux_Agent/bin/
+Linux_Agent/.agentd.ipc
+Linux_Agent/.agent_id

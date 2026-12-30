@@ -9,6 +9,10 @@ namespace agentd {
 struct WorkerConfig {
     std::string ipc_key_path;
     std::string watch_dir;
+    std::string server_url;
+    std::string agent_id_file;
+    std::string discovery_secret;
+    bool        use_discovery = false;
 };
 
 // Helper for EINTR-safe sleep that aborts promptly when stop_flag is set.
@@ -20,7 +24,7 @@ int run_telemetry_worker(const WorkerConfig& cfg, const volatile sig_atomic_t& s
 // Worker 2: epoll loop over inotify and AF_NETLINK uevents, pushing via IPC_NOWAIT.
 int run_events_worker(const WorkerConfig& cfg, const volatile sig_atomic_t& stop_flag);
 
-// Worker 3: reads SHM snapshots and drains MQ alerts, logging them cleanly.
+// Worker 3: C2 transport bridge (register, beacon, log upload, native control dispatch).
 int run_control_worker(const WorkerConfig& cfg, const volatile sig_atomic_t& stop_flag);
 
 }  // namespace agentd

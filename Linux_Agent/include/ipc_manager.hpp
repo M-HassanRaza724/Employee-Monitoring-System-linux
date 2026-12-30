@@ -50,6 +50,12 @@ public:
     // Increments the dropped-event counter in SHM under SEM_UNDO protection.
     bool increment_dropped_events(const volatile sig_atomic_t& stop_flag);
 
+    // Records a worker PID in SHM for self-protection guardrails.
+    bool set_worker_pid(std::size_t slot, std::int32_t pid, const volatile sig_atomic_t& stop_flag);
+
+    // Reads all registered worker PIDs from SHM.
+    bool get_worker_pids(std::int32_t out_pids[kWorkerCount], const volatile sig_atomic_t& stop_flag);
+
     // Non-blocking enqueue (IPC_NOWAIT) into the System V Message Queue.
     IpcStatus send_event_nowait(const EventMessage& msg);
 

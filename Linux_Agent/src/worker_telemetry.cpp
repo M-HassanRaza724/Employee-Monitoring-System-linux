@@ -215,6 +215,7 @@ int run_telemetry_worker(const WorkerConfig& cfg,
         log::error("worker_telemetry", "failed to attach to IPC");
         return 1;
     }
+    ipc.set_worker_pid(0, static_cast<std::int32_t>(::getpid()), stop_flag);
 
     long page_size = ::sysconf(_SC_PAGESIZE);
     std::uint64_t page_size_kb = (page_size > 1024) ? static_cast<std::uint64_t>(page_size / 1024) : 4;
